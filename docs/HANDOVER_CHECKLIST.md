@@ -1,0 +1,55 @@
+# Handover checklist — open items before delivery
+
+Living list of everything that must be done before the project is handed to the salon.
+Update it whenever an item is completed or a new gap appears. Last update: 2026-11-25.
+
+## A. Needed from the owner
+- [ ] Impressum data: owner name, e-mail, USt-IdNr. or Kleinunternehmer status, Handwerkskammer, Betriebsnummer
+- [ ] Salon e-mail address (public contact + notification recipient `siteSettings.notificationEmail`)
+- [ ] Real prices **per audience** (Herren / Damen / Kinder). Today all audiences show the flyer price
+- [ ] Which services are offered for which audience (set `available` per audience)
+- [ ] Duration of every service per audience (needed for appointments and online booking)
+- [ ] Approval of all German texts
+- [ ] Cancellation policy; booking approval mode (auto / manual / hybrid)
+- [ ] Retention period for job applications (proposal: 6 months after rejection). Needs legal confirmation
+- [ ] Real photos of salon and work (optional; stock images are labelled "Symbolbild")
+- [ ] Team page: names, roles, portraits with consent (page is hidden until then)
+- [ ] Staff list (names + e-mails) for account invitations
+
+## B. Accounts / services (set up by the developer or owner, owned by the salon)
+- [ ] Supabase project, region **Frankfurt (eu-central-1)**, owned by the salon or developer, not by the assistant
+- [ ] Resend account + API key (e-mail sending)
+- [ ] Domain + DNS records (website and e-mail sender: SPF / DKIM)
+- [ ] Vercel production environment variables (Supabase, Resend, `NEXT_PUBLIC_SITE_URL`)
+
+## C. Technical — Phase 5B (Supabase + Auth)
+- [ ] Database migrations, Row Level Security, server-side role checks (docs/DATABASE.md, docs/DASHBOARDS.md §5)
+- [ ] Real login for admin and staff (invitations, own passwords, deactivate without deleting data)
+- [ ] Replace demo data in all dashboards with real data (appointments, attendance, leave, payroll prep, customers)
+- [ ] Admin edits saved for real: Leistungen & Preise, Website, Einstellungen, booking mode
+- [ ] **Callback form ("Termin anfragen & Rückruf erhalten")** → table `callback_requests` + admin "Terminanfragen" + e-mail to the salon. Spam protection, rate limit, duplicate check, server validation
+- [ ] **Job application form (/karriere)** → table `job_applications` + CV in the **private** storage bucket `applications` + admin "Bewerbungen" + e-mail notification to the salon **without** the CV attached. Automatic deletion after the retention period
+- [ ] Notification centre with real data (Realtime)
+- [ ] Attendance with server time, no offline clocking; audit log for every admin write
+- [ ] Walk-in rule (Herren Friday/Saturday) also enforced on the server
+- [ ] Remove the dashboard preview gate once auth protects the routes
+
+## D. Before go-live
+- [ ] Merge `client-demo` fixes into `main`, especially `turbopackFileSystemCacheForBuild: false` in `next.config.ts`. Without it Vercel served stale CSS and the dashboards looked white
+- [ ] Final Datenschutz text: forms, applications, hosting (Vercel), Supabase, Resend
+- [ ] Legal review of Impressum and Datenschutz
+- [ ] Test on real devices (iPhone Safari, Android Chrome), especially login and forms
+- [ ] Domain live, `NEXT_PUBLIC_SITE_URL` set, sitemap and canonical URLs correct
+- [ ] Google Search Console + Google Business Profile
+- [ ] End the client demo: rotate or delete `DEMO_*` variables, revoke the Vercel shareable link, delete the `client-demo` branch if no longer needed
+- [ ] Never set `DEMO_ENVIRONMENT` or `DASHBOARD_PREVIEW` in Production
+
+## E. Later (not required for launch)
+- [ ] Online booking (mode ONLINE_ONLY / BOTH). Only after the availability engine and double-booking protection are tested
+- [ ] 3D experience (postponed; needs a licensed model with a modern fade)
+
+## Current state of the public forms
+| Form | Today | After Phase 5B |
+| --- | --- | --- |
+| Termin anfragen & Rückruf | Validates only; shows "Nicht gesendet". **Nothing is sent or stored** | Admin "Terminanfragen" + e-mail to the salon |
+| Bewerbung (/karriere) | Validates only, the CV is never read or uploaded. **Nothing is sent or stored** | Admin "Bewerbungen" + private CV storage + e-mail notice (no attachment) |
