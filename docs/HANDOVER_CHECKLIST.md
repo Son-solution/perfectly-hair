@@ -46,7 +46,7 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 
 ## E. Later (not required for launch)
 - [ ] Online booking (mode ONLINE_ONLY / BOTH). Only after the availability engine and double-booking protection are tested
-- [ ] 3D experience (postponed; needs a licensed model with a modern fade)
+- [ ] 3D experience — removed from the code on 2026-12-02 (was an isolated prototype at `/3d-preview`). Restorable from git history (tag `pre-phase4` / commits before the removal) if wanted later
 
 ## Current state of the public forms
 | Form | Today | After Phase 5B |

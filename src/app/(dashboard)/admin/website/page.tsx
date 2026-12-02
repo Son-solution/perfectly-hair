@@ -6,7 +6,7 @@ import { AUDIENCES, priceLabel } from "@/lib/pricing";
 const PAGE_LABEL: Record<string, string> = {
   "": "Startseite", herren: "Herren", damen: "Damen", kinder: "Kinder", leistungen: "Leistungen", preise: "Preise", team: "Team",
   galerie: "Galerie", salon: "Salon", kontakt: "Kontakt", termin: "Termin", impressum: "Impressum", datenschutz: "Datenschutz",
-  bildnachweise: "Bildnachweise", "3d-preview": "3D-Vorschau (Prototyp)",
+  bildnachweise: "Bildnachweise",
 };
 
 /**

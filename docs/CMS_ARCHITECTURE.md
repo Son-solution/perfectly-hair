@@ -51,7 +51,7 @@ display order, and `visible: false` hides a section. Available types:
 `booking-finale` · `page-hero` · `principles` · `service-list` · `audience-index` ·
 `other-audiences` · `marquee` · `notice` · `editorial-split` · `values` · `team` ·
 `gallery-grid` · `contact-details` · `location` · `booking-flow` · `legal-text` · `credits` ·
-`hair-3d` · `walk-in-announcement` · `callback-form` · `application-form` (Phase 5A.1)
+`walk-in-announcement` · `callback-form` · `application-form` (Phase 5A.1)
 
 Content conventions an editor can use:
 - `*text*` inside headlines renders as an italic accent (no HTML is ever interpreted).
@@ -167,20 +167,21 @@ Shared rules: `src/lib/booking-rules.ts` (`isWalkInOnly`, `bookableWeekdays`, `h
 ## 8. Per-audience prices (Phase 5A.3)
 
 Every service has its **own price for Herren, Damen and Kinder**: `service.prices.<audience>` =
-`{ available, priceCents (null = "Preis auf Anfrage"), priceIsFrom, durationMin }`.
+`{ available, priceCents (null = "Preis auf Anfrage"), priceIsFrom, durationMin, lengths }`.
+`lengths` (optional) = price per hair length `{ kurz, mittel, lang }` (null = not offered for that
+length); then `priceCents` is the lowest length price.
 
-Starting values: the flyer price, copied to all three audiences. The site therefore shows exactly
-what it showed before until the salon edits the prices. Nothing is invented.
+Starting values: the salon's official price list (Dec 2026). Damen prices are split by hair length
+(Kurz / Mittel / Lang). Nothing is invented.
 
 | Where | What is shown |
 | --- | --- |
 | Herren / Damen / Kinder pages (`service-list` with audience) | Only services offered for that audience, with that audience's price and duration |
-| Homepage price list, `/preise`, `/leistungen` | Table with one column per audience; "–" means not offered |
+| Homepage price list, `/preise`, `/leistungen` | Grouped by Herren / Damen / Kinder like the printed list; groups with length prices get Kurz / Mittel / Lang columns |
 | Request form (Termin) | After choosing an area, only the services offered for it |
 | Booking wizard (hidden, kept) | Services and price for the chosen area |
-| 3D preview | Price for the section's category |
 
-**Helpers:** `src/lib/pricing.ts` (`priceLabel`, `offeredAudiences`, `priceSummary`).
+**Helpers:** `src/lib/pricing.ts` (`priceLabel`, `lengthLabels`, `offeredAudiences`, `priceSummary`).
 
 **Editing:** Admin → **Leistungen & Preise** (`/admin/services`).
 - Per audience: offered yes/no, price in € (empty = auf Anfrage), "ab", duration (5–480 min).
