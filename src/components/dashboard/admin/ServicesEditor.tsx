@@ -4,22 +4,34 @@ import { useMemo, useState } from "react";
 import { useToast } from "@/components/dashboard/interactive";
 import { Badge, Card, EmptyState, btn, inputCls } from "@/components/dashboard/ui";
 import { formatPrice } from "@/lib/format";
-import { AUDIENCES, AUDIENCE_LABEL, type AudienceKey } from "@/lib/pricing";
+import { AUDIENCES, AUDIENCE_LABEL, LENGTHS, LENGTH_LABEL, type AudienceKey, type LengthKey, type LengthPricesLike } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 
-type Price = { available: boolean; priceCents: number | null; priceIsFrom: boolean; durationMin: number | null };
+type Price = { available: boolean; priceCents: number | null; priceIsFrom: boolean; durationMin: number | null; lengths: LengthPricesLike | null };
 export type EditableService = { id: string; name: string; visible: boolean; order: number; source: "flyer" | "salon"; prices: Record<AudienceKey, Price> };
 
 /** Text state of one audience block (inputs stay as typed until saved). */
-type Draft = { available: boolean; price: string; from: boolean; duration: string };
+/** `byLength`: separate price per hair length (Kurz / Mittel / Lang) instead of one price. */
+type Draft = { available: boolean; price: string; from: boolean; duration: string; byLength: boolean; len: Record<LengthKey, string> };
 type Row = { id: string; name: string; visible: boolean; isNew: boolean; source: "flyer" | "salon"; prices: Record<AudienceKey, Draft> };
 
+const euroText = (c: number | null) => (c === null ? "" : (c / 100).toFixed(2).replace(".", ",").replace(",00", ""));
 const toDraft = (p: Price): Draft => ({
   available: p.available,
-  price: p.priceCents === null ? "" : (p.priceCents / 100).toFixed(2).replace(".", ",").replace(",00", ""),
+  price: euroText(p.priceCents),
   from: p.priceIsFrom,
   duration: p.durationMin === null ? "" : String(p.durationMin),
+  byLength: p.lengths !== null,
+  len: { kurz: euroText(p.lengths?.kurz ?? null), mittel: euroText(p.lengths?.mittel ?? null), lang: euroText(p.lengths?.lang ?? null) },
 });
+/** Validation of the price part of a draft (one price, or the three length prices). */
+function priceError(d: Draft): string | undefined {
+  if (!d.byLength) return parsePrice(d.price).error;
+  const parsed = LENGTHS.map((k) => parsePrice(d.len[k]));
+  const err = parsed.find((p) => p.error)?.error;
+  if (err) return err;
+  return parsed.every((p) => p.cents === null) ? "Mindestens eine Länge mit Preis" : undefined;
+}
 
 /** "20" / "20,50" / "" → cents | null | error */
 function parsePrice(v: string): { cents: number | null; error?: string } {
@@ -38,6 +50,10 @@ function parseDuration(v: string): { min: number | null; error?: string } {
 }
 const preview = (d: Draft) => {
   if (!d.available) return "nicht angeboten";
+  if (d.byLength) {
+    if (priceError(d)) return "—";
+    return LENGTHS.map((k) => { const c = parsePrice(d.len[k]).cents; return c === null ? "–" : formatPrice(c, d.from); }).join(" · ");
+  }
   const p = parsePrice(d.price);
   if (p.error) return "—";
   return p.cents === null ? "Preis auf Anfrage" : formatPrice(p.cents, d.from);
@@ -52,7 +68,7 @@ const slug = (name: string) => name.toLowerCase().normalize("NFKD").replace(/[̀
 
 /**
  * Admin → Leistungen & Preise. Separate price, "ab"-flag, duration and availability per
- * audience. Demo: edits live in this page only. Phase 5B: Server Action (`services.manage`),
+ * audience, optionally split by hair length. Demo: edits live in this page only. Phase 5B: Server Action (`services.manage`),
  * Zod validation (`audiencePrice`), `audit_log` entry, revalidate content tags → the public
  * price lists, audience pages, booking flow and request form update immediately.
  */
@@ -73,8 +89,8 @@ export function ServicesEditor({ initial }: { initial: EditableService[] }) {
     ...AUDIENCES.flatMap((a) => {
       const d = r.prices[a];
       if (!d.available) return [];
-      const p = parsePrice(d.price), m = parseDuration(d.duration);
-      return [p.error && `${r.name} · ${AUDIENCE_LABEL[a]}: ${p.error}`, m.error && `${r.name} · ${AUDIENCE_LABEL[a]}: Dauer ${m.error}`].filter(Boolean) as string[];
+      const pe = priceError(d), m = parseDuration(d.duration);
+      return [pe && `${r.name} · ${AUDIENCE_LABEL[a]}: ${pe}`, m.error && `${r.name} · ${AUDIENCE_LABEL[a]}: Dauer ${m.error}`].filter(Boolean) as string[];
     }),
   ]);
 
@@ -93,7 +109,7 @@ export function ServicesEditor({ initial }: { initial: EditableService[] }) {
     if (name.length < 2) return;
     let id = slug(name);
     while (rows.some((r) => r.id === id)) id += "-2";
-    const empty: Draft = { available: false, price: "", from: false, duration: "" };
+    const empty: Draft = { available: false, price: "", from: false, duration: "", byLength: false, len: { kurz: "", mittel: "", lang: "" } };
     setRows((list) => [...list, { id, name, visible: true, isNew: true, source: "salon", prices: { herren: { ...empty }, damen: { ...empty }, kinder: { ...empty } } }]);
     setNewName("");
     toast(`„${name}“ hinzugefügt – bitte Bereiche und Preise festlegen.`);
@@ -138,7 +154,7 @@ export function ServicesEditor({ initial }: { initial: EditableService[] }) {
               <input id={`sv-name-${r.id}`} className={cn(inputCls, "font-medium md:max-w-sm")} value={r.name} onChange={(e) => patch(r.id, (x) => ({ ...x, name: e.target.value }))} />
               <div className="flex flex-wrap items-center gap-2 md:ml-auto">
                 {r.isNew && <Badge tone="outline">Neu</Badge>}
-                {r.source === "flyer" && !r.isNew && <Badge tone="muted">Startwert: Flyer</Badge>}
+                {r.source === "flyer" && !r.isNew && <Badge tone="muted">Startwert: Preisliste</Badge>}
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" className="h-4 w-4 accent-current" checked={r.visible} onChange={(e) => patch(r.id, (x) => ({ ...x, visible: e.target.checked }))} />
                   Auf der Website sichtbar
@@ -149,7 +165,7 @@ export function ServicesEditor({ initial }: { initial: EditableService[] }) {
             <div className="grid gap-px bg-dash-border md:grid-cols-3">
               {AUDIENCES.map((a) => {
                 const d = r.prices[a];
-                const pErr = touched && d.available ? parsePrice(d.price).error : undefined;
+                const pErr = touched && d.available ? priceError(d) : undefined;
                 const mErr = touched && d.available ? parseDuration(d.duration).error : undefined;
                 const pid = `sv-${r.id}-${a}`;
                 return (
@@ -163,10 +179,25 @@ export function ServicesEditor({ initial }: { initial: EditableService[] }) {
                       </label>
                     </div>
                     <div className={cn("mt-3 grid grid-cols-2 gap-2", !d.available && "pointer-events-none opacity-40")} aria-disabled={!d.available}>
-                      <div>
-                        <label htmlFor={`${pid}-p`} className="text-[0.6875rem] text-dash-muted">Preis (€)</label>
-                        <input id={`${pid}-p`} inputMode="decimal" placeholder="auf Anfrage" disabled={!d.available} className={cn(inputCls, "mt-1 tabular-nums", pErr && "border-dash-strong")} aria-invalid={!!pErr} value={d.price} onChange={(e) => patchPrice(r.id, a, { price: e.target.value })} />
-                      </div>
+                      <label className="col-span-2 flex items-center gap-2 text-xs">
+                        <input type="checkbox" className="h-4 w-4 accent-current" disabled={!d.available} checked={d.byLength} onChange={(e) => patchPrice(r.id, a, { byLength: e.target.checked })} />
+                        Preis nach Haarlänge (Kurz / Mittel / Lang)
+                      </label>
+                      {d.byLength ? (
+                        <div className="col-span-2 grid grid-cols-3 gap-2">
+                          {LENGTHS.map((k) => (
+                            <div key={k}>
+                              <label htmlFor={`${pid}-${k}`} className="text-[0.6875rem] text-dash-muted">{LENGTH_LABEL[k]} (€)</label>
+                              <input id={`${pid}-${k}`} inputMode="decimal" placeholder="–" disabled={!d.available} className={cn(inputCls, "mt-1 tabular-nums", pErr && "border-dash-strong")} aria-invalid={!!pErr} value={d.len[k]} onChange={(e) => patchPrice(r.id, a, { len: { ...d.len, [k]: e.target.value } })} />
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div>
+                          <label htmlFor={`${pid}-p`} className="text-[0.6875rem] text-dash-muted">Preis (€)</label>
+                          <input id={`${pid}-p`} inputMode="decimal" placeholder="auf Anfrage" disabled={!d.available} className={cn(inputCls, "mt-1 tabular-nums", pErr && "border-dash-strong")} aria-invalid={!!pErr} value={d.price} onChange={(e) => patchPrice(r.id, a, { price: e.target.value })} />
+                        </div>
+                      )}
                       <div>
                         <label htmlFor={`${pid}-d`} className="text-[0.6875rem] text-dash-muted">Dauer (Min.)</label>
                         <input id={`${pid}-d`} inputMode="numeric" placeholder="offen" disabled={!d.available} className={cn(inputCls, "mt-1 tabular-nums", mErr && "border-dash-strong")} aria-invalid={!!mErr} value={d.duration} onChange={(e) => patchPrice(r.id, a, { duration: e.target.value })} />

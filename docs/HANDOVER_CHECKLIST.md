@@ -1,13 +1,13 @@
 # Handover checklist — open items before delivery
 
 Living list of everything that must be done before the project is handed to the salon.
-Update it whenever an item is completed or a new gap appears. Last update: 2026-11-25.
+Update it whenever an item is completed or a new gap appears. Last update: 2026-12-02.
 
 ## A. Needed from the owner
 - [ ] Impressum data: owner name, e-mail, USt-IdNr. or Kleinunternehmer status, Handwerkskammer, Betriebsnummer
 - [ ] Salon e-mail address (public contact + notification recipient `siteSettings.notificationEmail`)
-- [ ] Real prices **per audience** (Herren / Damen / Kinder). Today all audiences show the flyer price
-- [ ] Which services are offered for which audience (set `available` per audience)
+- [x] Real prices per audience — from the official price list (Dec 2026), Damen by hair length (Kurz / Mittel / Lang). Open: confirm Kinder split (Jungen ab 20 € / Mädchen bis 13 J. ab 28 €)
+- [x] Which services are offered for which audience — taken from the price list
 - [ ] Duration of every service per audience (needed for appointments and online booking)
 - [ ] Approval of all German texts
 - [ ] Cancellation policy; booking approval mode (auto / manual / hybrid)
