@@ -5,6 +5,8 @@ Resume point after any interruption: read this file, then `git log --oneline`.
 ## Current status
 
 **Phase 4 — Isolated 3D prototype (/3d-preview): complete, awaiting owner approval. NOT integrated into the homepage.**
+
+**2026-12-02: 3D prototype removed** (route `/3d-preview`, components, model, three.js packages). The Phase 4 notes below are history.
 Last update: 2026-11-23
 Last update: 2026-11-20
 
