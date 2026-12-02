@@ -38,7 +38,6 @@ export const navigation: Navigation = {
   secondary: [
     { label: "Leistungen", href: "/leistungen" },
     { label: "Preise", href: "/preise" },
-    { label: "Team", href: "/team" },
     { label: "Galerie", href: "/galerie" },
     { label: "Salon", href: "/salon" },
     { label: "Kontakt", href: "/kontakt" },
@@ -51,7 +50,6 @@ export const navigation: Navigation = {
     { label: "Leistungen", href: "/leistungen", imageId: "herren-shears", primary: false },
     { label: "Preise", href: "/preise", imageId: "herren-cut", primary: false },
     { label: "Galerie", href: "/galerie", imageId: "damen-curls", primary: false },
-    { label: "Team", href: "/team", imageId: "team-placeholder", primary: false },
     { label: "Salon", href: "/salon", imageId: "salon-interior", primary: false },
     { label: "Kontakt", href: "/kontakt", imageId: "kinder-clipper", primary: false },
     { label: "Termin", href: "/termin", imageId: "damen-hair-wash", primary: false },

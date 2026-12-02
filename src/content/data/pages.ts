@@ -133,7 +133,8 @@ export const pages: Page[] = [
 
   /* ---------------------------------------------------------------- team */
   {
-    slug: "team", status: "published", visible: true,
+    // Hidden until the salon provides names, roles and portraits with consent → /team returns 404.
+    slug: "team", status: "published", visible: false,
     seo: { title: "Team", description: "Das Team von Perfectly Hair by Gabriel in Wiesbaden.", noindex: false },
     sections: [
       {
