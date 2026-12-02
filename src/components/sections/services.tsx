@@ -5,7 +5,7 @@ import { MaskLines } from "@/components/motion/MaskLines";
 import { ButtonLink } from "@/components/ui/primitives";
 import type { Category, SectionOf, Service } from "@/content/schema";
 import { emphasis } from "@/lib/emphasis";
-import { AUDIENCES, AUDIENCE_LABEL, priceLabel, type AudienceKey } from "@/lib/pricing";
+import { AUDIENCES, AUDIENCE_LABEL, LENGTHS, LENGTH_LABEL, lengthLabels, priceLabel, type AudienceKey, type LengthKey } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 
 /** Booking deep link: preselects category + service in the booking flow. */
@@ -21,9 +21,18 @@ function Eyebrow({ children, dark }: { children: string; dark?: boolean }) {
   );
 }
 
+/** A price with a small italic "ab"; `null` → "–" (not offered). */
+function PriceText({ label, muted }: { label: string | null; muted?: string }) {
+  if (label === null) return <span className={muted}><span aria-hidden="true">–</span><span className="sr-only">nicht angeboten</span></span>;
+  if (label === "Preis auf Anfrage") return <span className="font-sans text-xs sm:text-sm">{label}</span>;
+  return label.startsWith("ab ") ? <><span className="text-[0.55em] italic">ab </span>{label.slice(3)}</> : <>{label}</>;
+}
+
 /** One price row for ONE audience. Whole row links into the booking preview with this service preselected. */
 function ServiceRow({ service, audience, dark, index }: { service: Service; audience: AudienceKey; dark?: boolean; index: number }) {
   const p = service.prices[audience];
+  const tiers = lengthLabels(p);
+  if (tiers) return <LengthServiceRow service={service} audience={audience} tiers={tiers} dark={dark} index={index} />;
   return (
     <Reveal as="li" delay={index * 0.05}>
       <Link
@@ -40,7 +49,7 @@ function ServiceRow({ service, audience, dark, index }: { service: Service; audi
             className={cn("h-px flex-1 origin-left scale-x-50 transition-transform duration-700 ease-luxe group-hover:scale-x-100", dark ? "bg-white/20" : "bg-mist")}
           />
         </span>
-        <span className="font-display text-2xl tabular-nums md:text-3xl">{priceLabel(p)}</span>
+        <span className="font-display text-2xl tabular-nums md:text-3xl"><PriceText label={priceLabel(p)} /></span>
         <span className={cn("text-xs uppercase tracking-[0.2em]", dark ? "text-white/50" : "text-stone")}>
           {p.durationMin ? `${p.durationMin} Min.` : ""}
         </span>
@@ -52,38 +61,80 @@ function ServiceRow({ service, audience, dark, index }: { service: Service; audi
   );
 }
 
+/** Row for a service priced by hair length (audience pages): three small "Kurz / Mittel / Lang" prices. */
+function LengthServiceRow({ service, audience, tiers, dark, index }: {
+  service: Service; audience: AudienceKey; tiers: Record<LengthKey, string | null>; dark?: boolean; index: number;
+}) {
+  const muted = dark ? "text-white/50" : "text-stone";
+  return (
+    <Reveal as="li" delay={index * 0.05}>
+      <Link
+        href={bookingHref(service.id, audience)}
+        className={cn("group flex flex-col gap-4 border-b py-5 sm:flex-row sm:items-end sm:justify-between md:py-6", dark ? "border-white/15" : "border-mist")}
+      >
+        <span className="flex flex-col gap-1">
+          <span className="text-lg transition-[font-style] group-hover:italic md:text-xl">{service.name}</span>
+          <span className={cn("text-[0.625rem] uppercase tracking-[0.24em] opacity-60 transition-opacity group-hover:opacity-100", dark ? "text-white" : "text-ink")}>
+            Termin anfragen →
+          </span>
+        </span>
+        <dl className="grid grid-cols-3 gap-x-5 sm:gap-x-7">
+          {LENGTHS.map((k) => (
+            <div key={k} className="text-right">
+              <dt className={cn("text-[0.625rem] uppercase tracking-[0.2em]", muted)}>{LENGTH_LABEL[k]}</dt>
+              <dd className="whitespace-nowrap font-display text-xl tabular-nums md:text-2xl"><PriceText label={tiers[k]} muted={muted} /></dd>
+            </div>
+          ))}
+        </dl>
+      </Link>
+    </Reveal>
+  );
+}
+
 /**
- * Audience-neutral price table: one row per service, one column per audience (Herren, Damen,
- * Kinder). "–" = not offered for this audience.
+ * Full price list, grouped like the salon's printed list: Herren, Damen, Kinder — each with its
+ * own services. Groups with length-based prices get "Kurz / Mittel / Lang" columns; one-price
+ * services in such a group span all three columns.
  */
-function PriceMatrix({ services, dark }: { services: Service[]; dark?: boolean }) {
+function PriceGroups({ services, dark }: { services: Service[]; dark?: boolean }) {
   const muted = dark ? "text-white/50" : "text-stone";
   const line = dark ? "border-white/15" : "border-mist";
-  const cols = "grid grid-cols-[minmax(0,1fr)_repeat(3,minmax(3.75rem,auto))] items-baseline gap-x-3 sm:gap-x-6 md:grid-cols-[minmax(0,1fr)_repeat(3,minmax(7.5rem,auto))]";
+  const groups = AUDIENCES.map((a) => ({ a, items: services.filter((s) => s.prices[a].available) })).filter((g) => g.items.length);
   return (
-    <div role="table" aria-label="Preise nach Bereich">
-      <div role="row" className={cn(cols, "border-b pb-3 text-[0.625rem] uppercase tracking-[0.2em] sm:text-eyebrow", line, muted)}>
-        <span role="columnheader">Leistung</span>
-        {AUDIENCES.map((a) => <span key={a} role="columnheader" className="text-right">{AUDIENCE_LABEL[a]}</span>)}
-      </div>
-      <ul>
-        {services.map((s, i) => (
-          <Reveal as="li" key={s.id} delay={i * 0.05}>
-            <Link href={bookingHref(s.id)} role="row" className={cn(cols, "group border-b py-5 md:py-6", line)}>
-              <span role="rowheader" className="min-w-0 text-base transition-[font-style] group-hover:italic sm:text-lg md:text-xl">{s.name}</span>
-              {AUDIENCES.map((a) => {
-                const label = priceLabel(s.prices[a]);
+    <div className="space-y-16 md:space-y-20">
+      {groups.map(({ a, items }) => {
+        const tiered = items.some((s) => s.prices[a].lengths);
+        const cols = tiered
+          ? "grid grid-cols-[minmax(0,1fr)_repeat(3,minmax(3.25rem,auto))] items-baseline gap-x-3 sm:gap-x-6 md:grid-cols-[minmax(0,1fr)_repeat(3,minmax(5.5rem,auto))]"
+          : "grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-6";
+        return (
+          <div key={a} role="table" aria-label={`Preise ${AUDIENCE_LABEL[a]}`}>
+            <div role="row" className={cn(cols, "border-b pb-3", line)}>
+              <span role="columnheader" className="font-display text-3xl md:text-4xl">{AUDIENCE_LABEL[a]}</span>
+              {tiered ? LENGTHS.map((k) => (
+                <span key={k} role="columnheader" className={cn("text-right text-[0.625rem] uppercase tracking-[0.2em] sm:text-eyebrow", muted)}>{LENGTH_LABEL[k]}</span>
+              )) : <span role="columnheader" className="sr-only">Preis</span>}
+            </div>
+            <ul>
+              {items.map((s, i) => {
+                const p = s.prices[a];
+                const tiers = lengthLabels(p);
+                const cell = "whitespace-nowrap text-right font-display tabular-nums text-lg sm:text-2xl md:text-3xl";
                 return (
-                  <span key={a} role="cell" className={cn("whitespace-nowrap text-right font-display tabular-nums", label === "Preis auf Anfrage" ? "text-xs sm:text-sm" : "text-lg sm:text-2xl md:text-3xl", !label && muted)}>
-                    {label === null ? <><span aria-hidden="true">–</span><span className="sr-only">nicht angeboten</span></>
-                      : label.startsWith("ab ") ? <><span className="text-[0.55em] italic">ab </span>{label.slice(3)}</> : label}
-                  </span>
+                  <Reveal as="li" key={s.id} delay={i * 0.04}>
+                    <Link href={bookingHref(s.id, a)} role="row" className={cn(cols, "group border-b py-4 md:py-5", line)}>
+                      <span role="rowheader" className="min-w-0 text-base transition-[font-style] group-hover:italic sm:text-lg md:text-xl">{s.name}</span>
+                      {tiers
+                        ? LENGTHS.map((k) => <span key={k} role="cell" className={cell}><PriceText label={tiers[k]} muted={muted} /></span>)
+                        : <span role="cell" className={cn(cell, tiered && "col-span-3")}><PriceText label={priceLabel(p)} muted={muted} /></span>}
+                    </Link>
+                  </Reveal>
                 );
               })}
-            </Link>
-          </Reveal>
-        ))}
-      </ul>
+            </ul>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -131,7 +182,7 @@ export function PriceListSection({
           )}
         </div>
         <div className="lg:col-span-6 lg:col-start-7">
-          <PriceMatrix services={services} />
+          <PriceGroups services={services} />
           <p className="mt-8 max-w-xl text-sm leading-relaxed text-stone">
             {section.note}{" "}
             <a href={phone.href} className="underline underline-offset-4">
@@ -173,7 +224,7 @@ export function ServiceListSection({
               ))}
             </ul>
           ) : (
-            <PriceMatrix services={services} dark />
+            <PriceGroups services={services} dark />
           )}
           <p className="mt-8 max-w-xl text-sm leading-relaxed text-white/55">{section.note}</p>
         </div>

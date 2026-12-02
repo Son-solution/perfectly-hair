@@ -29,7 +29,7 @@ export const employees: Employee[] = [
   {
     id: "e2", firstName: "Jonas", lastName: "Muster", email: "jonas.muster@demo.invalid", phone: "0611 000 0002",
     role: "staff", position: "Barbier · Herren", employmentStart: "2022-09-15", active: true,
-    audiences: ["herren"], serviceIds: ["haarschnitt", "bartrasur", "ohren-nase-wax"],
+    audiences: ["herren"], serviceIds: ["haarschnitt", "bartrasur", "haarschnitt-schere"],
     schedule: tueSat("10:00", "19:00", shift("09:00", "17:00")), contractHoursWeek: 40, vacationDaysYear: 28,
     notes: "",
   },
@@ -136,12 +136,12 @@ export const attendance: AttendanceRecord[] = buildAttendance();
 
 const CUSTOMERS = ["Kunde A. (Demo)", "Kundin B. (Demo)", "Kind C. (Demo)", "Kunde D. (Demo)", "Kundin E. (Demo)", "Kunde F. (Demo)", "Kundin G. (Demo)", "Kind H. (Demo)"];
 const SERVICES: Record<string, { name: string; durationMin: number; priceCents: number }> = {
-  haarschnitt: { name: "Haarschnitt", durationMin: 30, priceCents: 2000 },
-  bartrasur: { name: "Bartrasur", durationMin: 20, priceCents: 1000 },
-  "waschen-styling": { name: "Waschen & Styling", durationMin: 30, priceCents: 1000 },
-  faerben: { name: "Färben", durationMin: 90, priceCents: 2500 },
-  "augenbrauen-zupfen": { name: "Augenbrauen zupfen", durationMin: 15, priceCents: 800 },
-  "ohren-nase-wax": { name: "Ohren oder Nase mit Wax", durationMin: 10, priceCents: 500 },
+  haarschnitt: { name: "Haarschnitt", durationMin: 30, priceCents: 2500 },
+  bartrasur: { name: "Bartrasur", durationMin: 20, priceCents: 1500 },
+  "waschen-styling": { name: "Waschen & Stylen", durationMin: 30, priceCents: 1000 },
+  faerben: { name: "Färben", durationMin: 90, priceCents: 4800 },
+  "augenbrauen-zupfen": { name: "Augenbrauen zupfen", durationMin: 15, priceCents: 1000 },
+  "haarschnitt-schere": { name: "Haarschnitt mit Schere oder Kartenzahlung", durationMin: 30, priceCents: 2900 },
 };
 
 function buildAppointments(): Appointment[] {
@@ -186,8 +186,8 @@ function buildAppointments(): Appointment[] {
   }
   // Deliberate conflict for the demo: overlapping bookings for Jonas tomorrow 11:00
   out.push(
-    { id: "tc1", customerId: "k9", source: "telefon", customerName: "Kunde X. (Demo)", customerPhone: "0170 000 9901", audience: "herren", serviceId: "haarschnitt", serviceName: "Haarschnitt", employeeId: "e2", start: "2026-11-25T11:00", durationMin: 30, status: "confirmed", priceCents: 2000, note: null, cancelReason: null, history: [{ at: "2026-11-23T09:00", by: DEMO_ADMIN, action: "Bestätigt", note: null }] },
-    { id: "tc2", customerId: "k10", source: "online", customerName: "Kunde Y. (Demo)", customerPhone: "0170 000 9902", audience: "herren", serviceId: "bartrasur", serviceName: "Bartrasur", employeeId: "e2", start: "2026-11-25T11:15", durationMin: 20, status: "pending", priceCents: 1000, note: null, cancelReason: null, history: [{ at: "2026-11-24T07:45", by: "Online-Anfrage (Demo)", action: "Angefragt", note: null }] },
+    { id: "tc1", customerId: "k9", source: "telefon", customerName: "Kunde X. (Demo)", customerPhone: "0170 000 9901", audience: "herren", serviceId: "haarschnitt", serviceName: "Haarschnitt", employeeId: "e2", start: "2026-11-25T11:00", durationMin: 30, status: "confirmed", priceCents: 2500, note: null, cancelReason: null, history: [{ at: "2026-11-23T09:00", by: DEMO_ADMIN, action: "Bestätigt", note: null }] },
+    { id: "tc2", customerId: "k10", source: "online", customerName: "Kunde Y. (Demo)", customerPhone: "0170 000 9902", audience: "herren", serviceId: "bartrasur", serviceName: "Bartrasur", employeeId: "e2", start: "2026-11-25T11:15", durationMin: 20, status: "pending", priceCents: 1500, note: null, cancelReason: null, history: [{ at: "2026-11-24T07:45", by: "Online-Anfrage (Demo)", action: "Angefragt", note: null }] },
   );
   return out;
 }
@@ -237,7 +237,7 @@ export const callbackRequests: CallbackRequest[] = [
   { id: "r1", receivedAt: "2026-11-24T08:12", name: "Interessentin M. (Demo)", phone: "0170 000 5501", email: "m.demo@example.com", audience: "damen", serviceId: "faerben", serviceName: "Färben", preferredDate: "2026-11-27", preferredTime: "10:00", alternativeTime: "14:00", message: "Demo: Ansatz nachfärben, ca. 2 cm.", status: "neu", assigneeId: null, appointmentId: null, notes: [], history: [cbHist("2026-11-24T08:12", "neu")] },
   { id: "r2", receivedAt: "2026-11-24T07:30", name: "Interessent P. (Demo)", phone: "0170 000 5502", email: null, audience: "herren", serviceId: "haarschnitt", serviceName: "Haarschnitt", preferredDate: "2026-11-26", preferredTime: "17:00", alternativeTime: null, message: null, status: "neu", assigneeId: null, appointmentId: null, notes: [], history: [cbHist("2026-11-24T07:30", "neu")] },
   { id: "r3", receivedAt: "2026-11-23T18:05", name: "Elternteil K. (Demo)", phone: "0170 000 5503", email: "k.demo@example.com", audience: "kinder", serviceId: "haarschnitt", serviceName: "Haarschnitt", preferredDate: "2026-11-28", preferredTime: "11:00", alternativeTime: "12:00", message: "Demo: Zwei Kinder, 6 und 9 Jahre.", status: "in_bearbeitung", assigneeId: "e5", appointmentId: null, notes: [{ id: "rn1", at: "2026-11-24T09:05", by: DEMO_ADMIN, text: "Demo: Zwei aufeinanderfolgende Slots prüfen." }], history: [cbHist("2026-11-23T18:05", "neu"), cbHist("2026-11-24T09:05", "in_bearbeitung", null, DEMO_ADMIN)] },
-  { id: "r4", receivedAt: "2026-11-22T12:40", name: "Interessentin S. (Demo)", phone: "0170 000 5504", email: null, audience: "damen", serviceId: "waschen-styling", serviceName: "Waschen & Styling", preferredDate: "2026-11-25", preferredTime: "09:30", alternativeTime: null, message: null, status: "nicht_erreicht", assigneeId: "e5", appointmentId: null, notes: [{ id: "rn2", at: "2026-11-23T10:00", by: DEMO_ADMIN, text: "Demo: 2× angerufen, Mailbox." }], history: [cbHist("2026-11-22T12:40", "neu"), cbHist("2026-11-23T10:00", "nicht_erreicht", "Mailbox", DEMO_ADMIN)] },
+  { id: "r4", receivedAt: "2026-11-22T12:40", name: "Interessentin S. (Demo)", phone: "0170 000 5504", email: null, audience: "damen", serviceId: "waschen-styling", serviceName: "Waschen & Stylen", preferredDate: "2026-11-25", preferredTime: "09:30", alternativeTime: null, message: null, status: "nicht_erreicht", assigneeId: "e5", appointmentId: null, notes: [{ id: "rn2", at: "2026-11-23T10:00", by: DEMO_ADMIN, text: "Demo: 2× angerufen, Mailbox." }], history: [cbHist("2026-11-22T12:40", "neu"), cbHist("2026-11-23T10:00", "nicht_erreicht", "Mailbox", DEMO_ADMIN)] },
   { id: "r5", receivedAt: "2026-11-21T16:20", name: "Interessent T. (Demo)", phone: "0170 000 5505", email: "t.demo@example.com", audience: "herren", serviceId: "bartrasur", serviceName: "Bartrasur", preferredDate: "2026-11-25", preferredTime: "12:00", alternativeTime: null, message: null, status: "termin_vereinbart", assigneeId: "e5", appointmentId: "tc1", notes: [], history: [cbHist("2026-11-21T16:20", "neu"), cbHist("2026-11-22T09:10", "rueckruf_erfolgt", null, DEMO_ADMIN), cbHist("2026-11-22T09:12", "termin_vereinbart", "Verfügbarkeit geprüft, Termin angelegt.", DEMO_ADMIN)] },
   { id: "r6", receivedAt: "2026-11-20T10:02", name: "Interessentin W. (Demo)", phone: "0170 000 5506", email: null, audience: "damen", serviceId: "augenbrauen-zupfen", serviceName: "Augenbrauen zupfen", preferredDate: "2026-11-21", preferredTime: "18:30", alternativeTime: null, message: null, status: "abgelehnt", assigneeId: "e5", appointmentId: null, notes: [], history: [cbHist("2026-11-20T10:02", "neu"), cbHist("2026-11-20T11:00", "abgelehnt", "Wunschzeit außerhalb der Öffnungszeiten, Alternative angeboten – kein Interesse.", DEMO_ADMIN)] },
 ];

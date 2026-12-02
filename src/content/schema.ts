@@ -165,12 +165,30 @@ export type Category = z.infer<typeof category>;
  * price, "ab"-flag and duration. `available: false` = service not offered for this audience.
  * `priceCents: null` = "Preis auf Anfrage" (never invented).
  */
-export const audiencePrice = z.object({
-  available: z.boolean(),
-  priceCents: z.number().int().nonnegative().max(100000).nullable(),
-  priceIsFrom: z.boolean(),
-  durationMin: z.number().int().min(5).max(480).nullable(),
-});
+const cents = z.number().int().nonnegative().max(100000);
+
+/**
+ * Optional price per hair length (salon price list: Damen „Kurz / Mittel / Lang“).
+ * `null` for one length = not offered for that length (e.g. Kammsträhnen lang).
+ */
+export const lengthPrices = z.object({ kurz: cents.nullable(), mittel: cents.nullable(), lang: cents.nullable() });
+export type LengthPrices = z.infer<typeof lengthPrices>;
+
+export const audiencePrice = z
+  .object({
+    available: z.boolean(),
+    /** With `lengths`: always the lowest length price (used for summaries and the booking flow). */
+    priceCents: cents.nullable(),
+    priceIsFrom: z.boolean(),
+    durationMin: z.number().int().min(5).max(480).nullable(),
+    lengths: lengthPrices.nullable(),
+  })
+  .superRefine((p, ctx) => {
+    if (!p.lengths) return;
+    const set = Object.values(p.lengths).filter((v): v is number => v !== null);
+    if (!set.length) ctx.addIssue({ code: "custom", message: "lengths: at least one length price" });
+    else if (p.priceCents !== Math.min(...set)) ctx.addIssue({ code: "custom", message: "priceCents must equal the lowest length price" });
+  });
 export type AudiencePrice = z.infer<typeof audiencePrice>;
 
 export const service = z.object({
