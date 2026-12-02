@@ -6,7 +6,9 @@ Resume point after any interruption: read this file, then `git log --oneline`.
 
 **Phase 5A.1 — dashboard refinement, Herren walk-in policy, hidden /team, /karriere, callback form: complete, awaiting owner approval before Phase 5B (Supabase + Auth). Phase 4 3D prototype postponed.**
 
-3D on hold. Phase 4.1 (free Sketchfab hair/beard upgrade) was investigated but not started. Blocked on: Sketchfab download needs the owner's login (API 401); Blender not installed. "Bearded Man" (CC BY 4.0, ~30k tris, 18 textures) looks usable; "Male Fashion Hair Collection 02" (CC BY 4.0) has only 1 texture for 27 materials on Sketchfab (alpha maps likely missing), and no confirmed fade style. Project pushed to GitHub: https://github.com/Son-solution/Perfectly-hair (branch main).
+**2026-12-02: 3D prototype removed from the code** (route `/3d-preview`, `src/components/experience3d`, `model3d` schema, `hair-3d` section, head model, three.js packages, `docs/3D_EXPERIENCE.md`). The Phase 4 notes below are history; the code is still in git history.
+
+3D on hold (historical). Phase 4.1 (free Sketchfab hair/beard upgrade) was investigated but not started. Blocked on: Sketchfab download needs the owner's login (API 401); Blender not installed. "Bearded Man" (CC BY 4.0, ~30k tris, 18 textures) looks usable; "Male Fashion Hair Collection 02" (CC BY 4.0) has only 1 texture for 27 materials on Sketchfab (alpha maps likely missing), and no confirmed fade style. Project pushed to GitHub: https://github.com/Son-solution/Perfectly-hair (branch main).
 Last update: 2026-11-23
 Last update: 2026-11-20
 
