@@ -3,7 +3,7 @@ import type { Category, Employee, GalleryItem, Service } from "../schema";
 /**
  * Catalogue (mock). Future tables: `service_categories`, `services`, `staff_members`,
  * `staff_services`, `gallery_images`.
- * Copy texts are drafts without unverifiable claims; prices only from the flyer.
+ * Copy texts are drafts without unverifiable claims; prices only from the salon's price list.
  */
 export const categories: Category[] = [
   {
@@ -54,21 +54,47 @@ export const categories: Category[] = [
 ];
 
 /**
- * Services exactly as printed on the flyer. The flyer does not say which audience they apply
- * to → `audiences: []`. Durations unknown → `null`. No employees known → `[]`.
+ * Services with a SEPARATE price per audience (Herren / Damen / Kinder).
+ * Source: the salon's official price list (PDF „Preisliste“, Dec 2026). Damen prices are split
+ * by hair length (Kurz / Mittel / Lang) as on the list. Editable in Admin → Leistungen & Preise.
+ * Durations unknown → `null`. No employees known → `[]`.
  */
-const flyer = (id: string, name: string, priceCents: number, priceIsFrom: boolean, order: number): Service => ({
-  id, name, description: null, audiences: [], priceCents, priceIsFrom,
-  durationMin: null, employeeIds: [], source: "flyer", order, visible: true,
+type P = Service["prices"]["herren"];
+const off: P = { available: false, priceCents: null, priceIsFrom: false, durationMin: null, lengths: null };
+/** One price: `eur(25, true)` = "ab 25 €". */
+const eur = (euro: number, from = false): P => ({ available: true, priceCents: euro * 100, priceIsFrom: from, durationMin: null, lengths: null });
+/** Price per hair length; `null` = not offered for that length. */
+const len = (kurz: number | null, mittel: number | null, lang: number | null, from = false): P => {
+  const c = (v: number | null) => (v === null ? null : v * 100);
+  const lengths = { kurz: c(kurz), mittel: c(mittel), lang: c(lang) };
+  const min = Math.min(...Object.values(lengths).filter((v): v is number => v !== null));
+  return { available: true, priceCents: min, priceIsFrom: from, durationMin: null, lengths };
+};
+const sv = (id: string, name: string, order: number, p: Partial<Service["prices"]>, description: string | null = null): Service => ({
+  id, name, description, prices: { herren: p.herren ?? off, damen: p.damen ?? off, kinder: p.kinder ?? off },
+  employeeIds: [], source: "flyer", order, visible: true,
 });
 
 export const services: Service[] = [
-  flyer("haarschnitt", "Haarschnitt", 2000, false, 1),
-  flyer("bartrasur", "Bartrasur", 1000, true, 2),
-  flyer("augenbrauen-zupfen", "Augenbrauen zupfen", 800, false, 3),
-  flyer("waschen-styling", "Waschen & Styling", 1000, false, 4),
-  flyer("ohren-nase-wax", "Ohren oder Nase mit Wax", 500, false, 5),
-  flyer("faerben", "Färben", 2500, false, 6),
+  sv("haarschnitt", "Haarschnitt", 1, { herren: eur(25, true) }),
+  sv("haarschnitt-schere", "Haarschnitt mit Schere oder Kartenzahlung", 2, { herren: eur(29, true) }),
+  sv("bartrasur", "Bartrasur", 3, { herren: eur(15, true) }),
+  sv("cut-and-go", "Cut & go", 4, { damen: len(33, 36, 39) }),
+  sv("waschen-schneiden-foehnen", "Waschen / Schneiden / Föhnen", 5, { damen: len(47, 52, 59) }),
+  sv("waschen-foehnen", "Waschen / Föhnen", 6, { damen: len(28, 32, 37) }),
+  sv("waschen-legen", "Waschen / Legen", 7, { damen: len(28, 32, 37) }),
+  sv("waschen-styling", "Waschen & Stylen", 8, { herren: eur(10) }),
+  sv("faerben", "Färben", 9, { herren: eur(29, true), damen: len(48, 55, 73) }),
+  sv("toenung", "Tönung", 10, { damen: len(49, 52, 58) }),
+  sv("folienstraehnen", "Foliensträhnen", 11, { damen: len(58, 67, 91, true) }),
+  sv("kammstraehnen", "Kammsträhnen", 12, { damen: len(25, 30, null) }),
+  sv("conditioner", "Conditioner", 13, { damen: eur(4, true) }),
+  sv("dauerwelle", "Dauerwelle", 14, { herren: eur(45, true), damen: len(62, 67, 75, true) }),
+  sv("augenbrauen-zupfen", "Augenbrauen zupfen", 15, { herren: eur(10, true), damen: eur(10) }, "Herren: mit Faden."),
+  sv("augenbrauen-faerben", "Augenbrauen färben", 16, { damen: eur(10) }),
+  sv("wimpern-faerben", "Wimpern färben", 17, { damen: eur(12) }),
+  sv("kinderhaarschnitt-jungen", "Kinderhaarschnitt Jungen", 18, { kinder: eur(20, true) }),
+  sv("kinderhaarschnitt-maedchen", "Kinderhaarschnitt Mädchen (bis 13 Jahre)", 19, { kinder: eur(28, true) }),
 ];
 
 /** No staff published yet — names, roles and portraits only with the salon's consent. */

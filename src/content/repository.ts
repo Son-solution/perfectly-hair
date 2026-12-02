@@ -117,7 +117,7 @@ export async function getCategory(slug: AudienceSlug): Promise<Category | undefi
  */
 export async function getServices(audience?: AudienceSlug | null): Promise<Service[]> {
   return load()
-    .services.filter((s) => s.visible && (!audience || s.audiences.length === 0 || s.audiences.includes(audience)))
+    .services.filter((s) => s.visible && (!audience || s.prices[audience].available))
     .sort(byOrder);
 }
 

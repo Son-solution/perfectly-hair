@@ -144,15 +144,36 @@ export const category = z.object({
 });
 export type Category = z.infer<typeof category>;
 
+const cents = z.number().int().nonnegative().max(100000);
+
+/** Optional price per hair length (salon price list: Damen „Kurz / Mittel / Lang“). null = not offered for that length. */
+export const lengthPrices = z.object({ kurz: cents.nullable(), mittel: cents.nullable(), lang: cents.nullable() });
+export type LengthPrices = z.infer<typeof lengthPrices>;
+
+/** Price of a service for ONE audience. `available: false` = not offered for this audience. */
+export const audiencePrice = z
+  .object({
+    available: z.boolean(),
+    /** With `lengths`: always the lowest length price. null = "Preis auf Anfrage". */
+    priceCents: cents.nullable(),
+    priceIsFrom: z.boolean(),
+    durationMin: z.number().int().min(5).max(480).nullable(),
+    lengths: lengthPrices.nullable(),
+  })
+  .superRefine((p, ctx) => {
+    if (!p.lengths) return;
+    const set = Object.values(p.lengths).filter((v): v is number => v !== null);
+    if (!set.length) ctx.addIssue({ code: "custom", message: "lengths: at least one length price" });
+    else if (p.priceCents !== Math.min(...set)) ctx.addIssue({ code: "custom", message: "priceCents must equal the lowest length price" });
+  });
+export type AudiencePrice = z.infer<typeof audiencePrice>;
+
 export const service = z.object({
   id,
   name: z.string(),
   description: z.string().nullable(),
-  /** Empty = the salon has not assigned this service to a category yet. */
-  audiences: z.array(audienceSlug),
-  priceCents: z.number().int().nonnegative().nullable(),
-  priceIsFrom: z.boolean(),
-  durationMin: z.number().int().positive().nullable(),
+  /** Separate price per audience (Herren / Damen / Kinder). */
+  prices: z.object({ herren: audiencePrice, damen: audiencePrice, kinder: audiencePrice }),
   employeeIds: z.array(id),
   source: z.enum(["flyer", "salon"]),
   order: z.number().int(),

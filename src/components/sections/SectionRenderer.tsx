@@ -13,7 +13,7 @@ import {
 } from "@/content/repository";
 import type { Page, Section } from "@/content/schema";
 import { emphasis } from "@/lib/emphasis";
-import { formatPrice } from "@/lib/format";
+import { priceLabel } from "@/lib/pricing";
 import { BookingFlowSection } from "./BookingFlowSection";
 import { ContactDetailsSection, LocationSection } from "./contact";
 import {
@@ -243,7 +243,7 @@ export async function SectionRenderer({ page }: { page: Page }) {
                 id: h.id, label: h.label, text: h.text, position: h.position, normal: h.normal,
                 service: {
                   name: sv.name,
-                  price: sv.priceCents !== null ? formatPrice(sv.priceCents, sv.priceIsFrom) : null,
+                  price: ((l) => (l === "Preis auf Anfrage" ? null : l))(priceLabel(sv.prices[section.category])),
                   href: `/termin?kategorie=${section.category}&leistung=${sv.id}`,
                 },
               };
