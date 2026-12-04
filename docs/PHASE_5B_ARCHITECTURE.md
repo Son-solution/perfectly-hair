@@ -931,6 +931,8 @@ Migration `0002_settings` (no personal data):
 - No app code change yet: the website keeps reading `src/content/data` until the CMS step. The
   seed is checked for equality with it.
 
+> Step 2 was implemented as proposed, with the extensions listed in §16.
+
 ### 15.3 Before real data: separate development & test strategy (required)
 1. Create a separate dev/test database (second hosted project in the EU, or a local stack with
    Docker). Same migrations, synthetic data only.
@@ -938,3 +940,105 @@ Migration `0002_settings` (no personal data):
    production DB password and secret key.
 3. Production receives migrations only via approved `db push` after the suite passed on dev.
 4. Upgrade production to Pro + PITR. First backup and restore drill (§13).
+
+---
+
+## 16. Step 2 — Salon settings, hours, holidays, booking & walk-in rules (APPLIED 2026-12-04)
+
+Files:
+- `supabase/migrations/20261204130000_settings.sql`
+- `supabase/tests/0002_settings.test.sql` (87 tests)
+- `supabase/rollback/20261204130000_settings.down.sql`
+
+### 16.1 Data model
+| Object | Purpose | Seed (source) |
+| --- | --- | --- |
+| `holiday_regions` | ISO 3166-2 regions; each location points to one | `DE-HE` Hessen |
+| `public_holidays` | statutory (computed) + manual regional days per region | 12 Hessen holidays × 2026–2030 (HFeiertagsG), computed via `private.easter_sunday` / `private.hessen_holidays` |
+| `locations` (+9 columns) | address, phone, e-mail, `holiday_region`, `closed_on_public_holidays` | business.ts address/phone; region DE-HE; holiday closing **NULL = unconfirmed → treated as closed** |
+| `business_settings` (singleton) | name, short name, tagline, description, social, legal fields, **`bookings_enabled` (global switch)** | business.ts; legal fields NULL (owner data pending) |
+| `opening_hours` | **several intervals per weekday**. Breaks are the gaps between them | business.ts: Di–Fr 09–19, Sa 09–18, Mo/So closed |
+| `opening_exceptions` + `opening_exception_hours` | temporary closures (date range) and special hours (single day, own intervals) | none (`business.holidays = []`) |
+| `booking_settings` (per location) | mode, approval mode, cancellation policy, request rules, online-booking rules, walk-in announcement | REQUEST_ONLY, engine off. Request window 0–90 days and start ≥ 30 min before closing (forms/schemas.ts). Online rules NULL. Walk-in texts from business.ts |
+| `audience_booking_rules` | per location × Herren/Damen/Kinder: requests on/off, online on/off, notice/horizon overrides | all enabled, no overrides |
+| `walk_in_rules` | per location × audience × weekday | **Herren Freitag + Samstag** (business.ts) |
+
+### 16.2 Integrity
+- Exclusion constraints (btree_gist):
+  - no overlapping opening intervals per location and weekday;
+  - no overlapping exceptions per location;
+  - no overlapping special-hour intervals.
+- Checks:
+  - `closes > opens`;
+  - weekday 1–7;
+  - special hours only on a single day;
+  - exception length ≤ 366 days;
+  - number ranges for every rule;
+  - walk-in announcement needs its texts.
+- Triggers: a closure cannot carry opening times, and changing special hours into a closure is
+  rejected while times exist.
+- **REQUEST_ONLY protection:**
+  - `online_booking_active` is not updatable through the API (column grant);
+  - online modes require the engine (check constraint);
+  - so the website cannot switch into online booking by mistake.
+- Timezone: wall-clock values are `time` + the location's `timezone`. Conversion uses the IANA
+  database, so it is DST-correct (tested on both switch days).
+
+### 16.3 Business-rule functions (no API grants yet; used by the form RPC in Step 7)
+| Function | Rule |
+| --- | --- |
+| `private.opening_intervals(location, date)` | exception > public holiday (if the location closes or is unconfirmed) > weekly hours |
+| `private.is_open(location, timestamptz)` | open at an instant (Berlin wall clock) |
+| `private.is_walk_in_only(location, audience, date)` | walk-in rule active and matching weekday |
+| `private.check_request(location, audience, date, time, now)` | server version of `callbackDateIssues()`: same order and rules, server time. Returns a reason code or NULL:<br>`BOOKINGS_DISABLED`, `AUDIENCE_DISABLED`, `DATE_IN_PAST`, `DATE_TOO_SOON`, `DATE_TOO_FAR`, `CLOSED`, `WALK_IN_ONLY`, `TIME_IN_PAST`, `OUTSIDE_HOURS`.<br>`TIME_IN_PAST` (earlier time on the same day) is a server-side addition the browser form does not check |
+
+### 16.4 Access
+- **Public (anon):** column-level `SELECT` on approved business information only:
+  - hours, exceptions (without the internal note), holidays, booking mode and walk-in texts;
+  - business info, location address.
+  No `updated_by`, `created_*` or notes. No writes.
+- **Signed-in:** read everything in these tables.
+- **Write:** `settings.manage` **and** MFA. A delegated `settings.manage` for a staff member
+  also needs MFA. Statutory holidays cannot be deleted; manual ones can.
+- `service_role`: still no privileges.
+- Step-1 change: `locations_update` now also requires MFA. anon may read active locations
+  (public columns).
+
+### 16.5 Execution record
+| # | Action | Result |
+| --- | --- | --- |
+| 1 | Conflict review | no name clashes with Step 1. Additive only (9 columns on `locations`, policy replaced by a stricter one) |
+| 2 | No real data | 0 auth users, 0 profiles, 0 employees, 0 audit rows |
+| 3 | Dry run | 1 migration pending |
+| 4 | **Trial run with forced rollback** (whole migration executed, then rolled back) | 121 statements OK, nothing left behind |
+| 5 | `db push` | applied; history `20261204120000`, `20261204130000` |
+| 6 | Step-2 suite | **87/87 passed** |
+| 7 | Step-1 regression | **66/66 passed** |
+| 8 | Residue | 0 users, profiles, employees, invitations, overrides, exceptions or manual holidays; pgTAP removed. 1 audit row = the migration's own address update (actor NULL, system) |
+| 9 | Live REST API | anon reads hours, business info, booking mode, walk-in rules, holidays and address (200). Internal columns: 401. Writes: 401. Secret key: 403 everywhere |
+| 10 | lint, typecheck, build | green; website and dashboards unchanged |
+
+Test-suite change in Step 1 (not a weakening): A3 and A6 previously checked grants for the
+*whole* schema. They are now scoped to the Step-1 identity/HR tables. The cumulative
+allow-list for all tables is checked in 0002 (S2–S9) and must be extended in each new suite.
+
+### 16.6 Open owner decisions (added to HANDOVER_CHECKLIST)
+- Is the salon closed on public holidays? (until confirmed: treated as closed)
+- Cancellation policy, approval mode, online-booking notice, horizon and slot interval (needed
+  only for online booking)
+- Legal data (Impressum), public e-mail
+
+### 16.7 Proposed Step 3 — Service catalogue & per-audience prices
+- `services` (ids = current kebab ids), `service_prices` (service × Herren/Damen/Kinder:
+  available, price or "auf Anfrage", "ab" flag, duration, optional Kurz/Mittel/Lang prices),
+  `employee_services` (who performs what, optional duration/price override).
+- Seed **only** from `src/content/data/catalogue.ts` (official price list Dec 2026). The test
+  compares every price with that file.
+- Integrity:
+  - exactly 3 price rows per service;
+  - if length prices exist, the main price = the lowest of them;
+  - price 0–1000 €, duration 5–480 min.
+- Public read of visible services and prices. Writes need `website.manage` + MFA. Every price
+  change is audited (who, old → new).
+- No app change yet (the website keeps reading `catalogue.ts` until the content repository
+  switches over).

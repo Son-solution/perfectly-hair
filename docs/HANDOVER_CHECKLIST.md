@@ -12,6 +12,8 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 - [ ] Approval of all German texts
 - [ ] Cancellation policy; booking approval mode (auto / manual / hybrid)
 - [ ] Retention period for job applications (proposal: 6 months after rejection). Needs legal confirmation
+- [ ] Is the salon closed on public holidays (Hessen)? Database: `locations.closed_on_public_holidays`, currently NULL = treated as closed
+- [ ] Online-booking rules (only needed if online booking is switched on later): minimum notice, maximum advance days, slot interval
 - [ ] Real photos of salon and work (optional; stock images are labelled "Symbolbild")
 - [ ] Team page: names, roles, portraits with consent (page is hidden until then)
 - [ ] Staff list (names + e-mails) for account invitations

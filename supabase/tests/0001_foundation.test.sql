@@ -59,8 +59,12 @@ select is(
 
 select is((select count(*) from information_schema.role_table_grants where grantee = 'anon' and table_schema = 'public'),
   0::bigint, 'A2 anon has no table privileges in public');
-select is((select count(*) from information_schema.column_privileges where grantee = 'anon' and table_schema = 'public'),
-  0::bigint, 'A3 anon has no column privileges in public');
+-- Scoped to the Step-1 identity/HR tables: later steps grant anon read access to approved
+-- public business information (locations from Step 2 on); that is checked in their own suites.
+select is((select count(*) from information_schema.column_privileges where grantee = 'anon' and table_schema = 'public'
+            and table_name in ('employees', 'profiles', 'permissions', 'role_permissions',
+                               'profile_permission_overrides', 'account_invitations')),
+  0::bigint, 'A3 anon has no column privileges on identity/HR tables');
 select is((select count(*) from information_schema.role_table_grants where grantee = 'service_role' and table_schema = 'public'),
   0::bigint, 'A4 service_role (secret key) has no table privileges in public');
 select is((select count(*) from information_schema.column_privileges where grantee = 'service_role' and table_schema = 'public'),
@@ -69,11 +73,13 @@ select is((select count(*) from information_schema.column_privileges where grant
 select results_eq(
   $$select (table_name::text || ':' || privilege_type::text) collate "default" from information_schema.role_table_grants
      where grantee = 'authenticated' and table_schema = 'public'
+       and table_name in ('locations', 'permissions', 'role_permissions', 'employees', 'profiles',
+                          'profile_permission_overrides', 'account_invitations')
      order by (table_name::text || ':' || privilege_type::text) collate "C"$$,
   $$values ('account_invitations:SELECT'), ('employees:SELECT'), ('locations:SELECT'), ('permissions:SELECT'),
            ('profile_permission_overrides:DELETE'), ('profile_permission_overrides:SELECT'), ('profiles:SELECT'),
            ('role_permissions:DELETE'), ('role_permissions:INSERT'), ('role_permissions:SELECT')$$,
-  'A6 authenticated table privileges match the allow-list exactly');
+  'A6 authenticated table privileges on Step-1 tables match the allow-list exactly');
 
 select is(
   (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
