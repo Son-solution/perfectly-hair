@@ -40,9 +40,15 @@ select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.reln
 select is((select count(*) from information_schema.role_table_grants where grantee = 'anon' and table_schema = 'public'),
   0::bigint, 'S2 anon has no table-level privileges (column-level public reads only)');
 
+-- S3/S9 are scoped to the Step-1+2 tables; the cumulative check for later tables lives in the
+-- newest suite.
 select set_eq(
   $$select distinct table_name::text collate "default" from information_schema.column_privileges
-     where grantee = 'anon' and table_schema = 'public'$$,
+     where grantee = 'anon' and table_schema = 'public'
+       and table_name in ('audience_booking_rules', 'booking_settings', 'business_settings', 'holiday_regions',
+                          'locations', 'opening_exception_hours', 'opening_exceptions', 'opening_hours',
+                          'public_holidays', 'walk_in_rules', 'employees', 'profiles', 'permissions',
+                          'role_permissions', 'profile_permission_overrides', 'account_invitations')$$,
   $$values ('audience_booking_rules'), ('booking_settings'), ('business_settings'), ('holiday_regions'),
            ('locations'), ('opening_exception_hours'), ('opening_exceptions'), ('opening_hours'),
            ('public_holidays'), ('walk_in_rules')$$,
@@ -74,6 +80,10 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
 select results_eq(
   $$select (table_name::text || ':' || privilege_type::text) collate "default" from information_schema.role_table_grants
      where grantee = 'authenticated' and table_schema = 'public'
+       and table_name in ('account_invitations', 'audience_booking_rules', 'booking_settings', 'business_settings',
+                          'employees', 'holiday_regions', 'locations', 'opening_exception_hours', 'opening_exceptions',
+                          'opening_hours', 'permissions', 'profile_permission_overrides', 'profiles', 'public_holidays',
+                          'role_permissions', 'walk_in_rules')
      order by (table_name::text || ':' || privilege_type::text) collate "C"$$,
   $$values ('account_invitations:SELECT'), ('audience_booking_rules:SELECT'), ('booking_settings:SELECT'),
            ('business_settings:SELECT'), ('employees:SELECT'), ('holiday_regions:SELECT'), ('locations:SELECT'),
@@ -84,7 +94,7 @@ select results_eq(
            ('public_holidays:DELETE'), ('public_holidays:SELECT'),
            ('role_permissions:DELETE'), ('role_permissions:INSERT'), ('role_permissions:SELECT'),
            ('walk_in_rules:DELETE'), ('walk_in_rules:SELECT')$$,
-  'S9 authenticated table privileges match the cumulative allow-list exactly');
+  'S9 authenticated table privileges on Step-1+2 tables match the allow-list exactly');
 
 -- -------------------------------------------------------------------------------------
 -- B. Seed = src/content/data/business.ts (and forms/schemas.ts) — nothing invented

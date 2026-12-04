@@ -1042,3 +1042,114 @@ allow-list for all tables is checked in 0002 (S2–S9) and must be extended in e
   change is audited (who, old → new).
 - No app change yet (the website keeps reading `catalogue.ts` until the content repository
   switches over).
+
+> Implemented in §17. Difference from this proposal: **no "exactly 3 price rows"**. A missing row
+> means "not offered for this audience", and length prices are optional.
+
+---
+
+## 17. Step 3 — Services, pricing catalogue, employee assignments (APPLIED 2026-12-04)
+
+Files:
+- `supabase/migrations/20261204140000_catalogue.sql`
+- `supabase/tests/0003_catalogue.test.sql` (80 tests)
+- `supabase/rollback/20261204140000_catalogue.down.sql`
+- `supabase/scripts/verify-catalogue.mjs` + `.sql` (live comparison with `catalogue.ts`)
+
+### 17.1 Data model
+| Table | Purpose | Seed (catalogue.ts) |
+| --- | --- | --- |
+| `service_categories` | the Herren / Damen / Kinder pages: label, numeral, order, visibility, all texts, image ids, principles | 3, texts verbatim |
+| `services` | id (kebab, = current ids), name, description, source, `sort_order`, **`status` active / inactive / archived**, `is_visible` (website), `is_bookable` (may be requested or booked) | 19, all active, visible, bookable |
+| `service_prices` | one row per service × audience (× optional location). **No row = not offered.**<br>- `price_cents` NULL = "auf Anfrage".<br>- `price_is_from` = "ab".<br>- optional `price_kurz/mittel/lang_cents`.<br>- `duration_min`.<br>- `currency` (EUR) | 22 rows. 9 Damen services by hair length. Durations NULL (unknown) |
+| `service_price_history` | **immutable** price versions, written by trigger on every insert, update or delete | 22 open versions |
+| `employee_services` | employee ↔ service, optional duration override | none (no employees in catalogue.ts) |
+
+### 17.2 Rules and integrity
+- **Money:** integer cents, 0–100 000 (≤ 1 000 €). No floating-point or money columns anywhere
+  (test S10).
+- **Length pricing:** optional. When used, the main price must equal the lowest length price
+  (same rule as `catalogue.ts`). A single length can be "not offered" (NULL).
+- **Duration:** 5–480 min or NULL.
+- **Uniqueness:**
+  - one price per service, audience and location (`unique nulls not distinct`);
+  - one active service per name;
+  - one assignment per employee and service.
+- **Archive instead of delete:** no DELETE grant on `services`. Archiving stamps `archived_at`
+  and forces the service invisible and not bookable (constraint + trigger). Restoring is
+  possible. Archived services cannot be assigned and return no price.
+- **History:**
+  - every price-relevant change closes the open version (`valid_to`) and opens a new one with
+    `changed_by`;
+  - versions can only be closed once and never changed or deleted, not even by the owner (guard
+    trigger, TRUNCATE blocked);
+  - the services table has `ON DELETE RESTRICT` towards the history.
+- **Future bookings:** `private.current_service_price(service, audience, location, length)`
+  returns price, "ab" flag, duration, currency and the **history version id**. Appointments
+  (Step 6) store that id as an immutable snapshot.
+- **Future location prices:** a row with `location_id` overrides the all-locations row. Already
+  supported and tested.
+- **Promotions (prepared, not built):** planned as `service_promotions(service_price_id, price_cents,
+  starts_at, ends_at)` read by the same lookup function. No schema change to existing tables
+  needed.
+
+### 17.3 Access
+- **Public:**
+  - visible categories;
+  - services that are **active and visible**;
+  - their prices.
+  Inactive, hidden and archived services and their prices are filtered out (tested via SQL and
+  the live API).
+- **Hidden from the public:** history, assignments, `source`, `updated_by`, `archived_at`.
+- **Catalogue writes:** `website.manage` + MFA.
+- **Assignments:** `employees.manage` + MFA. Staff see only their own assignments.
+  - The table holds ids only. **No employee data is exposed through it.**
+  - Later the public team page will read assignments only through public team profiles.
+- **Price history:** readable with `website.manage` or `reports.view`.
+- **`service_role`:** still no privileges (403 on every catalogue table).
+- **Audit:** every change to categories, services, prices and assignments, with old → new
+  values.
+
+### 17.4 Execution record
+| # | Action | Result |
+| --- | --- | --- |
+| 1 | Compatibility with Steps 1–2 | no name clashes. Dependencies present. Additive only |
+| 2 | No real data | 0 users, profiles, employees. 1 audit row = the Step-2 migration entry |
+| 3 | Dry run | 1 pending |
+| 4 | Trial run with forced rollback | 74 statements OK, nothing left behind |
+| 5 | `db push` | applied; history 120000 / 130000 / 140000 |
+| 6 | Step-3 suite | **80/80** (after correcting test S5, see below) |
+| 7 | Regression | **0002: 87/87, 0001: 66/66** |
+| 8 | Live comparison with `catalogue.ts` | **identical**: 3 categories, 19 services, 22 prices (every field) |
+| 9 | Residue | no test data. Catalogue unchanged. 22 open versions, 0 closed. pgTAP removed |
+| 10 | Live REST API | anon reads services, prices and categories (200). `source`, `updated_by`, history and assignments: 401. Writes: 401. Secret key: 403 |
+| 11 | lint, typecheck, build | green |
+
+Fixes during Step 3:
+- **Migration (before applying):** the price lookup returned NULL for services without length
+  pricing when a length was passed. Fixed: the main price is returned (test F8).
+- **Test S5 (after the first run):** it listed `source` as internal for *all* tables and flagged
+  `public_holidays.source` (statutory/manual). That column was approved as public in Step 2 and
+  contains no personal data. The test now checks `source` specifically on `services`, where it is
+  internal (and correctly not readable). No grant was changed.
+- **Suite 0002:** S3/S9 are scoped to the Step-1+2 tables. The cumulative allow-list lives in
+  0003.
+
+### 17.5 Proposed Step 4 — Authentication wiring & account lifecycle (first app code)
+- `src/proxy.ts`: `@supabase/ssr` session refresh **in addition to** the unchanged demo gate.
+  `/admin` and `/staff` redirect to `/anmelden` when signed out (convenience; RLS stays the
+  boundary).
+- New routes in dashboard style (existing routes unchanged): `/anmelden`,
+  `/anmelden/passwort`, `/auth/confirm`, and the MFA enrolment and challenge screen.
+- `src/features/auth/`: `getSession`, `requireRole`, `requirePermission` (reads `role_permissions`
+  and overrides via `has_permission`), `requireMfa` for admin routes.
+- Invitation flow (admin "Mitarbeiter hinzufügen"): the invitation row is written with the
+  admin's session, then the e-mail goes out via the Auth Admin API (the only secret-key use).
+- Deactivation: profile flag + Auth ban + session revocation.
+- Supabase Auth config checklist: minimum password length, leaked-password check, TOTP on,
+  session timeouts.
+- **End-to-end test with one temporary test account** (invite → password → MFA → access →
+  deactivation), deleted afterwards and verified. This needs your explicit approval because it
+  creates a real (temporary) auth user.
+- Dashboards keep showing demo data until their data steps; the preview gate is removed only
+  after all routes are protected.

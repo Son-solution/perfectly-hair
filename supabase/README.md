@@ -21,6 +21,11 @@ used. Instead:
 | read-only checks | `supabase db query --remote=<url> --read-only -f <file.sql>` |
 | security tests | `node supabase/scripts/build-remote-test.mjs supabase/tests/<x>.test.sql <out.sql>` then `supabase db query --remote=<url> --yes -f <out.sql>` |
 | schema snapshot | catalog snapshot via `db query --read-only` (see `snapshots/`) |
+| migration trial | wrap the migration in `begin; … rollback;`, build it with `build-remote-test.mjs`, run it with `db query --yes` → executes everything, rolls back |
+| catalogue check | `db query --read-only -o json -f supabase/scripts/verify-catalogue.sql > db.json` then `node supabase/scripts/verify-catalogue.mjs db.json` |
+
+Every new test suite contains the **cumulative** grant allow-list (anon tables, authenticated
+table privileges). Older suites keep their checks scoped to their own tables.
 
 `build-remote-test.mjs` wraps the unchanged test file into one `DO` block that **always ends
 with an exception**, so Postgres rolls back every fixture and change. The test file also refuses
