@@ -49,12 +49,12 @@ reset role;
 select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
             where n.nspname in ('public', 'private', 'audit') and c.relkind = 'r' and not c.relrowsecurity), 0::bigint, 'S1 RLS on every table');
 select set_eq($$select p.proname::text collate "default" from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-                where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute')$$,
+                where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute') and p.proname not in ('submit_job_application', 'finalize_job_application')$$,
   $$values ('auth_rate_limit_hit'), ('submit_appointment_request')$$, 'S2 the secret key may execute exactly the rate limiter and the public request RPC');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname in ('public', 'private', 'audit') and has_function_privilege('anon', p.oid, 'execute')), 0::bigint, 'S3 anon cannot execute any function');
+            where n.nspname in ('public', 'private', 'audit') and has_function_privilege('anon', p.oid, 'execute') and p.proname <> 'cv_upload_allowed'), 0::bigint, 'S3 anon cannot execute any function');
 select set_eq($$select p.proname::text collate "default" from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-                where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')$$,
+                where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute') and p.proname not in ('search_applications', 'recruitment_stats', 'application_action', 'application_cv_access', 'convert_application_to_employee', 'request_application_erasure', 'erase_application', 'application_retention_candidates', 'application_intake_cleanup')$$,
   $$values ('admin_audit_feed'), ('admin_revoke_sessions'), ('audit_account_event'), ('my_access'), ('leave_balance'), ('request_leave'),
            ('record_absence'), ('cancel_leave'), ('decide_leave'), ('set_work_schedule'), ('employee_schedule'), ('employee_accounts'),
            ('appointment_conflicts'), ('search_customers'), ('customer_duplicates'), ('merge_customers'), ('anonymize_customer'),

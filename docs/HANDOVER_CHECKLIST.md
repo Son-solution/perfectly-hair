@@ -1,7 +1,7 @@
 # Handover checklist — open items before delivery
 
 Living list of everything that must be done before the project is handed to the salon.
-Update it whenever an item is completed or a new gap appears. Last update: 2026-12-04 (after Phase 5B Step 6).
+Update it whenever an item is completed or a new gap appears. Last update: 2026-12-04 (after Phase 5B Step 7).
 
 ## A. Needed from the owner
 - [ ] Impressum data: owner name, e-mail, USt-IdNr. or Kleinunternehmer status, Handwerkskammer, Betriebsnummer
@@ -14,7 +14,11 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 - [ ] May employees accept/decline their own requests (database default: yes) and cancel their own appointments (default: no)? `booking_settings.staff_may_decide_own / staff_may_cancel_own`
 - [ ] Retention period for customer data and appointment history (report-only today, docs/PHASE_5B_ARCHITECTURE.md §20.5). Needs legal confirmation
 - [ ] Wording of the optional marketing consent on the request form (currently: unchecked checkbox, salon news by e-mail/SMS, revocable anytime)
-- [ ] Retention period for job applications (proposal: 6 months after rejection). Needs legal confirmation
+- [ ] Retention period for job applications (proposal: 6 months after rejection). Needs legal confirmation; then enter it in Bewerbungen → Datenschutz & Fristen
+- [ ] Optional longer retention of applications with consent (talent pool): yes/no and how many months
+- [ ] Accept unsolicited applications? (database default: yes, as the Karriere text says)
+- [ ] Real job vacancies (title, description, requirements, type, deadline) — none are invented
+- [ ] Who besides the owner may see applications (`applications.manage`)?
 - [ ] Is the salon closed on public holidays (Hessen)? Database: `locations.closed_on_public_holidays`, currently NULL = treated as closed
 - [ ] Online-booking rules (only needed if online booking is switched on later): minimum notice, maximum advance days, slot interval
 - [ ] Real photos of salon and work (optional; stock images are labelled "Symbolbild")
@@ -58,8 +62,8 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 - [ ] Real login for admin and staff (invitations, own passwords, deactivate without deleting data)
 - [ ] Replace demo data in all dashboards with real data (appointments, attendance, leave, payroll prep, customers)
 - [ ] Admin edits saved for real: Leistungen & Preise, Website, Einstellungen, booking mode
+- [x] **Job application form (/karriere)** → vacancies, applications, private CV bucket (PDF only, signature check, quarantine), logged downloads, admin "Bewerbungen" (Step 7). Open: e-mail notice (Step 10), Turnstile keys + privacy version (B), virus scanner (C11 in BACKLOG)
 - [x] **Request form ("Termin anfragen & Rückruf erhalten")** → `customers` + `appointments` (status requested), admin Termine → Anfragen, Turnstile, rate limit, duplicate check, server validation (Step 6). Open: e-mail to the salon (Step 10), Turnstile keys (B)
-- [ ] **Job application form (/karriere)** → table `job_applications` + CV in the **private** storage bucket `applications` + admin "Bewerbungen" + e-mail notification to the salon **without** the CV attached. Automatic deletion after the retention period
 - [ ] Notification centre with real data (Realtime)
 - [ ] Attendance with server time, no offline clocking; audit log for every admin write
 - [x] Walk-in rule (Herren Friday/Saturday) also enforced on the server (Steps 2 + 6, database)
@@ -83,4 +87,4 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 | Form | Today | After Phase 5B |
 | --- | --- | --- |
 | Termin anfragen & Rückruf | **Built (Step 6).** Disabled until the Turnstile keys are set; then stored as a request in Supabase, visible in Admin → Termine → Anfragen | + e-mail to the salon (Step 10) |
-| Bewerbung (/karriere) | Validates only, the CV is never read or uploaded. **Nothing is sent or stored** | Admin "Bewerbungen" + private CV storage + e-mail notice (no attachment) |
+| Bewerbung (/karriere) | **Built (Step 7).** Disabled until the Turnstile keys AND the privacy-notice version (Bewerbungen → Datenschutz & Fristen) are set; then stored with the CV in a private bucket, visible in Admin → Bewerbungen | + e-mail notice without attachment (Step 10) |

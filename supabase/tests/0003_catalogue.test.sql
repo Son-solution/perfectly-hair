@@ -41,7 +41,7 @@ select is((select count(*) from information_schema.role_table_grants where grant
   0::bigint, 'S2 anon has no table-level privileges');
 select set_eq(
   $$select distinct table_name::text collate "default" from information_schema.column_privileges
-     where grantee = 'anon' and table_schema = 'public' and table_name not in ('absence_types', 'employee_compensation', 'employee_documents', 'employee_locations', 'employee_notes', 'employee_public_profiles', 'employment_history', 'employment_types', 'leave_adjustments', 'leave_entitlements', 'leave_requests', 'schedule_exception_shifts', 'schedule_exceptions', 'work_schedule_shifts', 'work_schedules')$$,
+     where grantee = 'anon' and table_schema = 'public' and table_name not in ('absence_types', 'employee_compensation', 'employee_documents', 'employee_locations', 'employee_notes', 'employee_public_profiles', 'employment_history', 'employment_types', 'leave_adjustments', 'leave_entitlements', 'leave_requests', 'schedule_exception_shifts', 'schedule_exceptions', 'work_schedule_shifts', 'work_schedules') and table_name not in ('recruitment_settings', 'job_vacancies', 'job_applications', 'job_application_notes', 'job_application_events')$$,
   $$values ('audience_booking_rules'), ('booking_settings'), ('business_settings'), ('holiday_regions'),
            ('locations'), ('opening_exception_hours'), ('opening_exceptions'), ('opening_hours'),
            ('public_holidays'), ('walk_in_rules'), ('service_categories'), ('services'), ('service_prices')$$,
@@ -61,7 +61,7 @@ select ok((select count(*) from information_schema.role_table_grants where grant
   'S6 service_role (secret key) still has no privileges in public');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname in ('public', 'private', 'audit')
-              and (has_function_privilege('anon', p.oid, 'execute') or (has_function_privilege('service_role', p.oid, 'execute') and p.proname not in ('auth_rate_limit_hit', 'submit_appointment_request')))),  -- Step-4 allow-list (0004)
+              and ((has_function_privilege('anon', p.oid, 'execute') and p.proname <> 'cv_upload_allowed') or (has_function_privilege('service_role', p.oid, 'execute') and p.proname not in ('auth_rate_limit_hit', 'submit_appointment_request', 'submit_job_application', 'finalize_job_application')))),  -- Step-4 allow-list (0004)
   0::bigint, 'S7 anon and service_role cannot execute any function in public/private/audit');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname in ('public', 'private', 'audit') and p.prosecdef
@@ -69,7 +69,7 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
   0::bigint, 'S8 every SECURITY DEFINER function pins search_path');
 select results_eq(
   $$select (table_name::text || ':' || privilege_type::text) collate "default" from information_schema.role_table_grants
-     where grantee = 'authenticated' and table_schema = 'public' and table_name not in ('absence_types', 'employee_compensation', 'employee_documents', 'employee_locations', 'employee_notes', 'employee_public_profiles', 'employment_history', 'employment_types', 'leave_adjustments', 'leave_entitlements', 'leave_requests', 'schedule_exception_shifts', 'schedule_exceptions', 'work_schedule_shifts', 'work_schedules') and table_name not in ('customers', 'customer_notes', 'appointments', 'appointment_services', 'appointment_events', 'notification_events')
+     where grantee = 'authenticated' and table_schema = 'public' and table_name not in ('absence_types', 'employee_compensation', 'employee_documents', 'employee_locations', 'employee_notes', 'employee_public_profiles', 'employment_history', 'employment_types', 'leave_adjustments', 'leave_entitlements', 'leave_requests', 'schedule_exception_shifts', 'schedule_exceptions', 'work_schedule_shifts', 'work_schedules') and table_name not in ('customers', 'customer_notes', 'appointments', 'appointment_services', 'appointment_events', 'notification_events') and table_name not in ('recruitment_settings', 'job_vacancies', 'job_applications', 'job_application_notes', 'job_application_events')
      order by (table_name::text || ':' || privilege_type::text) collate "C"$$,
   $$values ('account_invitations:SELECT'), ('audience_booking_rules:SELECT'), ('booking_settings:SELECT'),
            ('business_settings:SELECT'), ('employee_services:DELETE'), ('employee_services:SELECT'),

@@ -158,40 +158,6 @@ export const customer = z.object({
 });
 export type Customer = z.infer<typeof customer>;
 
-/* ------------------------------------------------------------------ callback requests ("Termin anfragen & Rückruf erhalten") */
-
-export const callbackStatus = z.enum(["neu", "in_bearbeitung", "rueckruf_erfolgt", "termin_vereinbart", "nicht_erreicht", "abgelehnt"]);
-export type CallbackStatus = z.infer<typeof callbackStatus>;
-export const CALLBACK_STATUS_LABEL: Record<CallbackStatus, string> = {
-  neu: "Neu",
-  in_bearbeitung: "In Bearbeitung",
-  rueckruf_erfolgt: "Rückruf erfolgt",
-  termin_vereinbart: "Termin vereinbart",
-  nicht_erreicht: "Nicht erreicht",
-  abgelehnt: "Abgelehnt",
-};
-
-export const callbackRequest = z.object({
-  id: z.string(),
-  receivedAt: z.string(),
-  name: z.string(),
-  phone: z.string(),
-  email: z.email().nullable(),
-  audience: z.enum(["herren", "damen", "kinder"]),
-  serviceId: z.string(),
-  serviceName: z.string(),
-  preferredDate: z.string(), // YYYY-MM-DD
-  preferredTime: z.string(), // HH:MM
-  alternativeTime: z.string().nullable(),
-  message: z.string().nullable(),
-  status: callbackStatus,
-  assigneeId: z.string().nullable(),
-  appointmentId: z.string().nullable(),
-  notes: z.array(z.object({ id: z.string(), at: z.string(), by: z.string(), text: z.string() })),
-  history: z.array(z.object({ at: z.string(), by: z.string(), status: callbackStatus, note: z.string().nullable() })),
-});
-export type CallbackRequest = z.infer<typeof callbackRequest>;
-
 /* ------------------------------------------------------------------ job applications (Karriere) */
 
 export const applicationStatus = z.enum(["neu", "in_pruefung", "gespraech", "angenommen", "abgelehnt"]);

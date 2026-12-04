@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { BookingFinale } from "@/components/experience/BookingFinale";
 import { CategoryPanels } from "@/components/experience/CategoryPanels";
 import { CinematicGallery } from "@/components/experience/CinematicGallery";
@@ -24,6 +24,8 @@ import { CreditsSection, LegalTextSection } from "./legal";
 import { PriceListSection, ServiceListSection } from "./services";
 import { ApplicationForm } from "@/components/forms/ApplicationForm";
 import { CallbackForm } from "@/components/forms/CallbackForm";
+import { authEnabled } from "@/features/auth/config";
+import { LiveApplicationForm, LiveCallbackForm } from "./LiveForms";
 import { BookingModeSlot } from "@/components/booking/BookingModeSlot";
 import { dashboardPreviewEnabled } from "@/features/dashboard/preview-gate";
 import { showsOnlineBooking, showsRequestForm, type BookingMode } from "@/lib/booking-rules";
@@ -254,15 +256,20 @@ export async function SectionRenderer({ page }: { page: Page }) {
         return bookingSlot("request",
           <section id="rueckruf" aria-label={section.title} className="scroll-mt-28 bg-bone py-20 md:py-28">
             <div className="container-luxe max-w-5xl">
-              <CallbackForm
-                texts={section}
-                categories={categories.map((c) => ({ slug: c.slug, label: c.label }))}
-                services={allServices.map((s) => ({ id: s.id, name: s.name, audiences: offeredAudiences(s) }))}
-                hours={business.hours}
-                walkIn={business.walkIn}
-                phone={chrome.phone}
-                turnstileSiteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || null}
-              />
+              {(() => {
+                const formProps = {
+                  texts: section,
+                  categories: categories.map((c) => ({ slug: c.slug, label: c.label })),
+                  services: allServices.map((s) => ({ id: s.id, name: s.name, audiences: offeredAudiences(s) })),
+                  hours: business.hours,
+                  walkIn: business.walkIn,
+                  phone: chrome.phone,
+                };
+                // live only with Supabase connected (privacy version from the database + Turnstile)
+                return authEnabled()
+                  ? <Suspense fallback={<CallbackForm {...formProps} />}><LiveCallbackForm {...formProps} /></Suspense>
+                  : <CallbackForm {...formProps} />;
+              })()}
             </div>
           </section>,
         );
@@ -272,14 +279,20 @@ export async function SectionRenderer({ page }: { page: Page }) {
         return (
           <section id="bewerbung" aria-label={section.title} className="scroll-mt-28 bg-bone py-20 md:py-28">
             <div className="container-luxe max-w-5xl">
-              <ApplicationForm
-                texts={section}
-                positions={section.positions}
-                employmentOptions={section.employmentOptions}
-                experienceOptions={section.experienceOptions}
-                cvMaxMb={section.cvMaxMb}
-                phone={chrome.phone}
-              />
+              {(() => {
+                const formProps = {
+                  texts: section,
+                  positions: section.positions,
+                  employmentOptions: section.employmentOptions,
+                  experienceOptions: section.experienceOptions,
+                  cvMaxMb: section.cvMaxMb,
+                  phone: chrome.phone,
+                };
+                // live: published vacancies + form state from the database (anonymous key)
+                return authEnabled()
+                  ? <Suspense fallback={<ApplicationForm {...formProps} />}><LiveApplicationForm {...formProps} /></Suspense>
+                  : <ApplicationForm {...formProps} />;
+              })()}
             </div>
           </section>
         );

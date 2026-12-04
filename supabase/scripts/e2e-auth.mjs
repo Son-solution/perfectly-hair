@@ -122,7 +122,20 @@ async function http(jar, method, path, { form, json, origin = ORIGIN, ua = UA_DE
   const rsc = text.match(/NEXT_REDIRECT;(?:replace|push);([^;"\\]+);/);
   const location = res.headers.get("location");
   const redirect = location ? new URL(location, APP).pathname + new URL(location, APP).search : meta ? decode(meta[1]) : rsc ? decode(rsc[1]) : null;
-  return { status: res.status, redirect, text, data, cacheControl: res.headers.get("cache-control") ?? "" };
+  return { status: res.status, redirect, text, data, cacheControl: res.headers.get("cache-control") ?? "", headers: res.headers };
+}
+/** multipart POST (public application form); xff = simulated client IP for the rate limiter */
+async function postMultipart(path, fields, file, { xff = "203.0.113.10", origin = ORIGIN, base = APP } = {}) {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) fd.set(k, String(v));
+  if (file) fd.set("cv", new Blob([file.bytes], { type: file.type }), file.name);
+  const headers = { "user-agent": UA_DESKTOP, "x-forwarded-for": xff };
+  if (origin) headers.origin = origin;
+  const res = await fetch(base + path, { method: "POST", headers, body: fd, redirect: "manual" });
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch { /* not json */ }
+  return { status: res.status, data, text };
 }
 const decode = (s) => s.replace(/&amp;/g, "&");
 const get = (jar, path, o) => http(jar, "GET", path, { origin: null, ...o });
@@ -287,17 +300,27 @@ async function login(email, password, { weiter = "", ua } = {}) {
 }
 
 const ids = {};
-const runInfo = { startedAt: null, bookingMode: null };
+const runInfo = { startedAt: null, bookingMode: null, bookingPrivacy: null, recruitment: null, orphanCvAtStart: 0 };
+let sweepJar = null; // super admin session for the storage clean-up of Step 7 (authorised path, no secret key)
 async function main() {
   section("Pre-flight");
   const { data: users } = await admin.auth.admin.listUsers({ perPage: 10 });
   if ((users?.users ?? []).length) throw new Error("ABORT: auth users exist – this test only runs on an empty database");
   check("database has no auth users before the test", true);
   const pre = await sqlRetry(`select (select count(*) from public.customers)::int c, (select count(*) from public.appointments)::int a,
-    (select mode::text from public.booking_settings limit 1) mode, now()::text started`);
+    (select count(*) from public.job_applications)::int ja, (select count(*) from public.job_vacancies)::int jv,
+    (select count(*) from storage.objects where bucket_id = 'applications')::int cv,
+    (select mode::text from public.booking_settings limit 1) mode, (select privacy_notice_version from public.booking_settings limit 1) bpriv,
+    (select row_to_json(r)::text from (select unsolicited_enabled, privacy_notice_version, retention_months, keep_on_file_months from public.recruitment_settings) r) rs,
+    now()::text started`);
   if (pre[0]?.c !== 0 || pre[0]?.a !== 0) throw new Error("ABORT: customers or appointments exist – this test only runs on an empty database");
-  runInfo.startedAt = pre[0].started; runInfo.bookingMode = pre[0].mode;
-  check("database has no customers or appointments before the test", true);
+  if (pre[0]?.ja !== 0 || pre[0]?.jv !== 0) throw new Error("ABORT: applications or vacancies exist – this test only runs on an empty database");
+  // CV files without any application can only be leftovers of an interrupted earlier test run;
+  // they are removed by this run through the authorised clean-up (admin session + storage policy).
+  runInfo.orphanCvAtStart = pre[0]?.cv ?? 0;
+  if (runInfo.orphanCvAtStart) console.log(`note: ${runInfo.orphanCvAtStart} orphaned CV file(s) from an interrupted earlier run – removed by this run's authorised clean-up`);
+  runInfo.startedAt = pre[0].started; runInfo.bookingMode = pre[0].mode; runInfo.bookingPrivacy = pre[0].bpriv ?? null; runInfo.recruitment = JSON.parse(pre[0].rs);
+  check("database has no customers, appointments, applications, vacancies or CV files before the test", true);
   for (const [value, expect] of [["/admin", "/admin"], ["/staff/leave?x=1", "/staff/leave?x=1"], ["https://evil.example", "F"], ["//evil.example", "F"], ["/\\evil.example", "F"], ["/%2F%2Fevil.example", "F"], ["/anmelden", "F"], ["javascript:alert(1)", "F"], ["/admin/../../evil", "/evil".startsWith("/admin") ? "x" : "F"]]) {
     check(`safeNext(${JSON.stringify(value)}) is safe`, safeNext(value, "F") === expect, safeNext(value, "F"));
   }
@@ -597,6 +620,12 @@ async function main() {
   check("staff qualified for Färben + Haarschnitt", lst.status === 200, String(lst.status));
   const reqBody = (o = {}) => ({ firstName: "E2E", lastName: `Kundin${RUN}`, phone: "0611 9000001", email: "", category: "damen", serviceId: "faerben",
     date: "2027-01-20", time: "10:00", altTime: "", message: "E2E Anfrage", consent: true, marketing: false, turnstileToken: "XXXX.DUMMY.TOKEN.XXXX", website: "", ...o });
+  const pubNoPriv = await post(new Jar(), "/api/anfrage", { json: reqBody({ phone: "0611 9000010", lastName: `Priv${RUN}` }) });
+  check("without a privacy-notice version public requests stay disabled (503)", pubNoPriv.status === 503, `${pubNoPriv.status} ${pubNoPriv.data?.message ?? ""}`);
+  const stSet = await post(st5, T("einstellungen"), { json: { privacyVersion: "E2E", staffMayDecide: true, staffMayCancel: false } });
+  check("staff cannot change booking settings (403)", stSet.status === 403, String(stSet.status));
+  const bsSet = await post(sa.jar, T("einstellungen"), { json: { privacyVersion: `E2E-${RUN}`, staffMayDecide: true, staffMayCancel: false } });
+  check("admin sets the privacy-notice version for requests (settings.manage + MFA)", bsSet.status === 200, `${bsSet.status} ${bsSet.data?.message ?? ""}`);
   const pub1 = await post(new Jar(), "/api/anfrage", { json: reqBody() });
   check("public request accepted (Turnstile test key) → request, not a confirmation", pub1.status === 200 && pub1.data?.reference && !pub1.data?.duplicate, `${pub1.status} ${pub1.data?.message ?? ""}`);
   const pub2 = await post(new Jar(), "/api/anfrage", { json: reqBody({ time: "11:00" }) });
@@ -665,6 +694,161 @@ async function main() {
   const anonDo = await post(sa.jar, T("anonymisieren"), { json: { id: anon6.data?.id, reason: "Löschwunsch Art. 17 (E2E)" } });
   check("GDPR anonymisation through the app", anon6.status === 200 && anonDo.status === 200, `${anon6.status}/${anonDo.status} ${anonDo.data?.message ?? ""}`);
 
+  // ------------------------------------------------------------------ Step 7
+  section("Step 7: recruitment, applications, private CV storage, request inbox");
+  await assertClock("step 7");
+  sweepJar = sa.jar;
+  const B = (a) => `/api/bewerbungen/${a}`;
+  const saTok7 = sa.jar.session().access_token;
+  const cvPdf = (extra = "") => ({ bytes: Buffer.from(`%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R${extra}>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n`, "latin1"), type: "application/pdf", name: "lebenslauf.pdf" });
+  const appFields = (o = {}) => ({ firstName: "E2E", lastName: `Bewerber${RUN}`, email: mail("bew1"), phone: "0611 7000001", vacancyId: "", employment: "Vollzeit",
+    experience: "3–5 Jahre", message: "E2E Bewerbung", consent: "true", keepOnFile: "false", privacyVersion: `E2E-${RUN}`, turnstileToken: "XXXX.DUMMY.TOKEN.XXXX", website: "", ...o });
+
+  // public form stays disabled until the privacy notice is configured
+  const apOff = await postMultipart("/api/bewerbung", appFields(), null, { xff: "203.0.113.70" });
+  check("public application refused while no privacy-notice version is configured (503)", apOff.status === 503, `${apOff.status} ${apOff.data?.message ?? ""}`);
+  const noTs7 = await startApp(3002, 0, { TURNSTILE_SECRET_KEY: "" });
+  const apNoTs = await postMultipart("/api/bewerbung", appFields(), null, { xff: "203.0.113.71", base: "http://localhost:3002", origin: "http://localhost:3002" });
+  check("without Turnstile configuration applications stay disabled (503)", apNoTs.status === 503, String(apNoTs.status));
+  noTs7.kill();
+  const stCfg = await post(st5, B("einstellungen"), { json: { unsolicited: true, privacyVersion: "X", retentionMonths: null, keepOnFileMonths: null } });
+  check("staff cannot change recruitment settings (403)", stCfg.status === 403, String(stCfg.status));
+  const cfg = await post(sa.jar, B("einstellungen"), { json: { unsolicited: true, privacyVersion: `E2E-${RUN}`, retentionMonths: 6, keepOnFileMonths: 12 } });
+  check("admin configures privacy version, retention (approved) and optional longer retention", cfg.status === 200, `${cfg.status} ${cfg.data?.message ?? ""}`);
+  const rs = await rest(saTok7, "recruitment_settings?select=retention_months,retention_approved_at,retention_approved_by");
+  check("retention approval is recorded with who and when", rs.body?.[0]?.retention_months === 6 && rs.body?.[0]?.retention_approved_at && rs.body?.[0]?.retention_approved_by === ids.sa, JSON.stringify(rs.body));
+
+  // vacancies
+  const vac = await post(sa.jar, B("stelle-speichern"), { json: { title: `E2E Friseur/in ${RUN}`, description: "E2E Beschreibung", requirements: "E2E Anforderungen",
+    employmentType: "vollzeit", status: "veroeffentlicht", isPublic: true, publishedAt: null, deadline: null, sortOrder: 1 } });
+  check("admin publishes a vacancy", vac.status === 200 && vac.data?.id, `${vac.status} ${vac.data?.message ?? ""}`);
+  const draft = await post(sa.jar, B("stelle-speichern"), { json: { title: `E2E Entwurf ${RUN}`, description: "", requirements: "", employmentType: null,
+    status: "entwurf", isPublic: true, publishedAt: null, deadline: null, sortOrder: 2 } });
+  check("admin creates a draft vacancy", draft.status === 200 && draft.data?.id, String(draft.status));
+  const karriere = await get(new Jar(), "/karriere", { ua: UA_MOBILE });
+  check("Karriere page (mobile) lists the published vacancy, not the draft", karriere.status === 200 && karriere.text.includes(`E2E Friseur/in ${RUN}`) && !karriere.text.includes(`E2E Entwurf ${RUN}`), String(karriere.status));
+  const delPub = await post(sa.jar, B("stelle-loeschen"), { json: { id: vac.data?.id } });
+  check("a published vacancy cannot be deleted (close/archive instead)", delPub.status === 409, String(delPub.status));
+
+  // submissions
+  const ap1 = await postMultipart("/api/bewerbung", appFields({ vacancyId: vac.data?.id }), null, { xff: "203.0.113.72" });
+  check("application without CV accepted (Turnstile test key)", ap1.status === 200 && ap1.data?.reference && !ap1.data?.duplicate, `${ap1.status} ${ap1.data?.message ?? ""}`);
+  const ap1b = await postMultipart("/api/bewerbung", appFields({ vacancyId: vac.data?.id }), null, { xff: "203.0.113.73" });
+  check("duplicate application recognised (same reference)", ap1b.status === 200 && ap1b.data?.duplicate && ap1b.data?.reference === ap1.data?.reference, JSON.stringify(ap1b.data));
+  const apCv = await postMultipart("/api/bewerbung", appFields({ lastName: `Lebenslauf${RUN}`, email: mail("bew2"), vacancyId: vac.data?.id }), cvPdf(), { xff: "203.0.113.74" });
+  check("application with a valid PDF accepted and stored", apCv.status === 200 && apCv.data?.reference, `${apCv.status} ${apCv.data?.message ?? ""}`);
+  const apExe = await postMultipart("/api/bewerbung", appFields({ lastName: `Exe${RUN}`, email: mail("bew3") }), { bytes: Buffer.from("MZ\x90\x00\x03\x00\x00\x00 fake executable", "latin1"), type: "application/pdf", name: "lebenslauf.pdf" }, { xff: "203.0.113.75" });
+  check("disguised executable (.pdf name + PDF type) rejected by signature check", apExe.status === 400 && apExe.data?.field === "cv" && /kein gültiges PDF/.test(apExe.data?.message ?? ""), `${apExe.status} ${apExe.data?.message}`);
+  const apType = await postMultipart("/api/bewerbung", appFields({ lastName: `Typ${RUN}`, email: mail("bew4") }), { ...cvPdf(), type: "image/png", name: "foto.png" }, { xff: "203.0.113.76" });
+  check("non-PDF type rejected", apType.status === 400 && /als PDF/.test(apType.data?.message ?? ""), `${apType.status} ${apType.data?.message}`);
+  const big = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(5 * 1024 * 1024 + 10, 32), Buffer.from("\n%%EOF\n")]);
+  const apBig = await postMultipart("/api/bewerbung", appFields({ lastName: `Gross${RUN}`, email: mail("bew5") }), { bytes: big, type: "application/pdf", name: "gross.pdf" }, { xff: "203.0.113.77" });
+  check("file over 5 MB rejected", apBig.status === 413 || (apBig.status === 400 && /5 MB/.test(apBig.data?.message ?? "")), `${apBig.status} ${apBig.data?.message ?? ""}`);
+  const apJs = await postMultipart("/api/bewerbung", appFields({ lastName: `Skript${RUN}`, email: mail("bew6") }), cvPdf("/OpenAction<</S/JavaScript/JS(app.alert(1))>>"), { xff: "203.0.113.78" });
+  check("PDF with JavaScript accepted into QUARANTINE (not openable)", apJs.status === 200 && apJs.data?.reference, `${apJs.status} ${apJs.data?.message ?? ""}`);
+  let apRl = null;
+  for (let i = 0; i < 4; i++) apRl = await postMultipart("/api/bewerbung", appFields({ lastName: `Rate${RUN}`, email: mail("rate7") }), { bytes: Buffer.from("x"), type: "application/pdf", name: "x.pdf" }, { xff: `203.0.113.${80 + i}` });
+  check("4th application with the same e-mail within a day is rate limited", apRl.status === 429, `${apRl.status} ${apRl.data?.message ?? ""}`);
+  const apHoney = await postMultipart("/api/bewerbung", appFields({ lastName: `Bot${RUN}`, email: mail("bot7"), website: "http://spam.example" }), null, { xff: "203.0.113.90" });
+  check("spam trap answers neutrally and stores nothing", apHoney.status === 200 && !apHoney.data?.reference, JSON.stringify(apHoney.data));
+  const apOrigin = await postMultipart("/api/bewerbung", appFields({ email: mail("evil7") }), null, { xff: "203.0.113.91", origin: "https://evil.example" });
+  check("foreign Origin refused", apOrigin.status === 403, String(apOrigin.status));
+
+  // access control
+  const list = await rest(saTok7, `job_applications?select=id,reference,cv_path,cv_scan_status,last_name&order=received_at`);
+  const byName = (n) => (list.body ?? []).find((x) => x.last_name === n);
+  const aCv = byName(`Lebenslauf${RUN}`), aJs = byName(`Skript${RUN}`), a1 = byName(`Bewerber${RUN}`);
+  check("stored: exactly the 3 valid applications (rejected files left no record)", Array.isArray(list.body) && list.body.length === 3 && aCv?.cv_path && aJs?.cv_scan_status === "verdaechtig" && !a1?.cv_path, JSON.stringify(list.body).slice(0, 200));
+  const stApps = await rest(stTok5, "job_applications?select=id");
+  check("REST: staff cannot read applications", Array.isArray(stApps.body) && stApps.body.length === 0, JSON.stringify(stApps.body).slice(0, 80));
+  const stAct = await post(st5, B("status"), { json: { id: a1?.id, status: "in_pruefung" } });
+  check("staff cannot change applications (403)", stAct.status === 403, String(stAct.status));
+  const stDl = await get(st5, `/api/bewerbungen/lebenslauf?id=${aCv?.id}`);
+  check("staff cannot download CVs (403)", stDl.status === 403, String(stDl.status));
+  const stPage = await get(st5, "/admin/applications");
+  check("staff opening the recruitment page is sent to the staff area", stPage.redirect?.startsWith("/staff") || stPage.status === 403 || stPage.status === 404, `${stPage.status} ${stPage.redirect}`);
+  const direct = await fetch(`${SB_URL}/storage/v1/object/authenticated/applications/${aCv?.cv_path}`, { headers: { apikey: PUB, Authorization: `Bearer ${saTok7}` } });
+  check("direct Storage API read by an admin WITHOUT logged access returns no file", direct.status !== 200, String(direct.status));
+  const pubRead = await fetch(`${SB_URL}/storage/v1/object/public/applications/${aCv?.cv_path}`);
+  check("no public URL exists for CVs", pubRead.status !== 200, String(pubRead.status));
+  const anonUp = await fetch(`${SB_URL}/storage/v1/object/applications/e2e/${RUN}.pdf`, { method: "POST", headers: { apikey: PUB, Authorization: `Bearer ${PUB}`, "content-type": "application/pdf" }, body: cvPdf().bytes });
+  check("anonymous upload outside a reserved slot refused", anonUp.status >= 400, String(anonUp.status));
+  const dl = await get(sa.jar, `/api/bewerbungen/lebenslauf?id=${aCv?.id}`);
+  check("admin downloads the CV through the app (attachment, sandbox CSP, no-store)",
+    dl.status === 200 && dl.text.startsWith("%PDF-") && /attachment/.test(dl.headers.get("content-disposition") ?? "") && /sandbox/.test(dl.headers.get("content-security-policy") ?? "") && /no-store/.test(dl.cacheControl),
+    `${dl.status} ${dl.headers.get("content-disposition")}`);
+  const qDl = await get(sa.jar, `/api/bewerbungen/lebenslauf?id=${aJs?.id}`);
+  check("quarantined CV cannot be downloaded", qDl.status === 409 && /Quarantäne/.test(qDl.data?.message ?? ""), `${qDl.status} ${qDl.data?.message ?? ""}`);
+  const accessLog = await sqlRetry(`select count(*)::int n from audit.access_log where action = 'cv_download' and occurred_at >= '${runInfo.startedAt}'::timestamptz`);
+  check("CV access recorded in the access log", accessLog[0]?.n === 1, JSON.stringify(accessLog));
+
+  // workflow
+  const s1 = await post(sa.jar, B("status"), { json: { id: a1?.id, status: "in_pruefung" } });
+  const sBad = await post(sa.jar, B("status"), { json: { id: a1?.id, status: "neu" } });
+  check("status: new → under review; back to new refused", s1.status === 200 && sBad.status === 409, `${s1.status}/${sBad.status} ${sBad.data?.message ?? ""}`);
+  const iv7 = await post(sa.jar, B("gespraech"), { json: { id: a1?.id, date: "2027-02-03", time: "11:00", note: "im Salon" } });
+  check("interview planned (status → Gespräch)", iv7.status === 200, `${iv7.status} ${iv7.data?.message ?? ""}`);
+  const nt = await post(sa.jar, B("notiz"), { json: { id: a1?.id, text: "E2E vertrauliche Notiz" } });
+  check("restricted note saved", nt.status === 200, String(nt.status));
+  await post(sa.jar, B("status"), { json: { id: a1?.id, status: "angenommen" } });
+  const cvNo = await post(sa.jar, B("uebernehmen"), { json: { id: a1?.id } });
+  check("conversion without explicit confirmation refused", cvNo.status === 400, String(cvNo.status));
+  const conv = await post(sa.jar, B("uebernehmen"), { json: { id: a1?.id, confirm: true, employmentStart: "2027-03-01" } });
+  check("accepted applicant converted into an employee profile", conv.status === 200 && conv.data?.employeeId, `${conv.status} ${conv.data?.message ?? ""}`);
+  const conv2 = await post(sa.jar, B("uebernehmen"), { json: { id: a1?.id, confirm: true } });
+  check("second conversion refused (no duplicate employee)", conv2.status === 409, `${conv2.status} ${conv2.data?.message ?? ""}`);
+  const newEmp = await rest(saTok7, `employees?select=id,email,position,employment_type,employment_start&id=eq.${conv.data?.employeeId}`);
+  const newProf = await rest(saTok7, `profiles?select=id&employee_id=eq.${conv.data?.employeeId}`);
+  const newNotes = await rest(saTok7, `employee_notes?select=id&employee_id=eq.${conv.data?.employeeId}`);
+  check("employee has only the transferred data; no account, no notes", newEmp.body?.[0]?.email === mail("bew1") && newEmp.body?.[0]?.employment_type === "vollzeit"
+    && newEmp.body?.[0]?.employment_start === "2027-03-01" && newProf.body?.length === 0 && newNotes.body?.length === 0, JSON.stringify(newEmp.body));
+  const notif7 = await rest(saTok7, "notification_events?select=kind,payload&application_id=not.is.null");
+  const kinds7 = new Set((notif7.body ?? []).map((n) => n.kind));
+  check("notification events prepared (received, status changed) without personal data",
+    kinds7.has("application_received") && kinds7.has("application_status_changed") && !JSON.stringify(notif7.body).includes("example.com") && !JSON.stringify(notif7.body).includes("0611"), [...kinds7].join(","));
+  const stNotif = await rest(stTok5, "notification_events?select=id&application_id=not.is.null");
+  check("staff see no application notifications", Array.isArray(stNotif.body) && stNotif.body.length === 0, JSON.stringify(stNotif.body).slice(0, 80));
+
+  // erasure incl. the stored file
+  const er = await post(sa.jar, B("loeschen"), { json: { id: aCv?.id, reason: "E2E Löschwunsch Art. 17" } });
+  const erLeft = await sqlRetry(`select (select count(*) from public.job_applications where id = '${aCv?.id}')::int app,
+    (select count(*) from storage.objects where bucket_id = 'applications' and name = '${aCv?.cv_path}')::int file`);
+  check("authorised erasure removes the application AND its CV file", er.status === 200 && erLeft[0]?.app === 0 && erLeft[0]?.file === 0, `${er.status} ${er.data?.message ?? ""} ${JSON.stringify(erLeft)}`);
+
+  // failed upload → clean-up (simulates a server crash between upload and finalisation)
+  const crash = await admin.rpc("submit_job_application", { p: { first_name: "E2E", last_name: `Absturz${RUN}`, email: mail("crash"), phone: "0611 7000099",
+    privacy_version: `E2E-${RUN}`, has_cv: true, cv_size: cvPdf().bytes.length, cv_sha256: "a".repeat(64), cv_scan: "ungeprueft" } });
+  const anonClient = createClient(SB_URL, PUB, { auth: { persistSession: false, autoRefreshToken: false } });
+  const up7 = await anonClient.storage.from("applications").upload(crash.data?.path, cvPdf().bytes, { contentType: "application/pdf", upsert: false });
+  await sqlRetry(`update public.job_applications set received_at = now() - interval '2 hours' where id = '${crash.data?.id}'`);
+  const clean = await post(sa.jar, B("aufraeumen"), { json: {} });
+  const crashLeft = await sqlRetry(`select (select count(*) from public.job_applications where id = '${crash.data?.id}')::int app,
+    (select count(*) from storage.objects where bucket_id = 'applications' and name = '${crash.data?.path}')::int file`);
+  check("hanging submission: file uploaded but never finalised → clean-up removes file and record",
+    !up7.error && clean.status === 200 && clean.data?.removedFiles >= 1 && crashLeft[0]?.app === 0 && crashLeft[0]?.file === 0, `${up7.error?.message ?? "ok"} ${clean.status} ${JSON.stringify(clean.data)} ${JSON.stringify(crashLeft)}`);
+
+  // dashboards with real data
+  const pgAp = await get(sa.jar, `/admin/applications?bewerbung=${a1?.id}`);
+  check("admin page: applications with real data (detail, history, privacy)", pgAp.status === 200 && pgAp.text.includes(`Bewerber${RUN}`) && pgAp.text.includes("Rechtsgrundlage"), String(pgAp.status));
+  const pgVac = await get(sa.jar, "/admin/applications?bereich=stellen");
+  check("admin page: vacancies", pgVac.status === 200 && pgVac.text.includes(`E2E Friseur/in ${RUN}`), String(pgVac.status));
+  const pgInbox = await get(sa.jar, "/admin/callbacks");
+  check("Terminanfragen = real request inbox (same data as Termine, no demo data)", pgInbox.status === 200 && pgInbox.text.includes("Terminanfragen") && !pgInbox.text.includes("(Demo)"), String(pgInbox.status));
+  const pgOv = await get(sa.jar, "/admin");
+  check("admin overview with real figures (no demo banner)", pgOv.status === 200 && pgOv.text.includes("Offene Terminanfragen") && !pgOv.text.includes("Interessentin"), String(pgOv.status));
+  const pgStOv = await get(st5, "/staff", { ua: UA_MOBILE });
+  check("staff overview (mobile) with own real data", pgStOv.status === 200 && pgStOv.text.includes("Offene Anfragen für dich"), String(pgStOv.status));
+
+  // remove every CV file of this run (and orphans of interrupted earlier runs) through the AUTHORISED path
+  // regular GDPR erasure for every remaining application (file first, then record), then the
+  // intake clean-up for orphaned files of interrupted earlier runs
+  const rem7 = await rest(sa.jar.session().access_token, "job_applications?select=id");
+  for (const r of rem7.body ?? []) await post(sa.jar, B("loeschen"), { json: { id: r.id, reason: "E2E: Testdaten entfernen" } });
+  const sweep7 = await post(sa.jar, B("aufraeumen"), { json: {} });
+  const filesLeft7 = await sqlRetry(`select (select count(*) from storage.objects where bucket_id = 'applications')::int files, (select count(*) from public.job_applications)::int apps`);
+  check("all CV files of the run removed through the authorised clean-up (admin session + storage policy, no secret key)",
+    sweep7.status === 200 && filesLeft7[0]?.files === 0 && filesLeft7[0]?.apps === 0, `${sweep7.status} ${JSON.stringify(sweep7.data)} ${JSON.stringify(filesLeft7)}`);
+
   // termination closes access, even for previously issued tokens
   const stRefresh5 = st5.session().refresh_token;
   const term = await post(sa.jar, P("beenden"), { json: { id: staffEmp, endDate: "2026-12-31", reason: "E2E Austritt" } });
@@ -687,11 +871,45 @@ async function cleanup() {
   for (const s of servers) s.kill();
   const auditActions = await sqlRetry(`select action, count(*)::int as n from audit.log where occurred_at > now() - interval '2 hours' group by action order by action`).catch(() => []);
   console.log("audit entries written during the run (kept, immutable):", JSON.stringify(auditActions));
+  const since = runInfo.startedAt ? `'${runInfo.startedAt}'::timestamptz` : "now()";
+  const q = (v) => (v === null || v === undefined ? "null" : `'${String(v).replace(/'/g, "''")}'`);
+  // Step 7: CV files go through the AUTHORISED path (super admin session + storage policy:
+  // aborted submissions may be deleted) — never by SQL, never with the secret key.
+  if (sweepJar && runInfo.startedAt) {
+    try {
+      const tok = sweepJar.session()?.access_token;
+      const asAdmin = createClient(SB_URL, PUB, { auth: { persistSession: false, autoRefreshToken: false }, global: { headers: { Authorization: `Bearer ${tok}` } } });
+      const { data: apps } = await asAdmin.from("job_applications").select("id");
+      for (const a of apps ?? []) {
+        const { data: path } = await asAdmin.rpc("request_application_erasure", { p_id: a.id, p_reason: "E2E: Testdaten entfernen" });
+        if (path) await asAdmin.storage.from("applications").remove([path]);
+        const { error: eErr } = await asAdmin.rpc("erase_application", { p_id: a.id });
+        if (eErr) console.log("CV clean-up fallback: erasure failed:", eErr.code);
+      }
+      for (let i = 0; i < 3; i++) {
+        const { data, error } = await asAdmin.rpc("application_intake_cleanup");
+        if (error) { console.log("CV clean-up fallback (admin session) failed:", error.code, String(error.message).slice(0, 120)); break; }
+        const paths = data?.delete_paths ?? [];
+        if (!paths.length) break;
+        const { error: rmErr } = await asAdmin.storage.from("applications").remove(paths);
+        if (rmErr) console.log("CV file removal failed:", rmErr.name);
+      }
+    } catch (e) { console.log("CV clean-up error:", String(e?.message ?? e).slice(0, 120)); }
+  }
+  const rsOrig = runInfo.recruitment;
   await sqlRetry(`do $$ begin
       perform set_config('app.maintenance_allow_last_super_admin', 'on', true);
       perform set_config('app.maintenance_cleanup', 'on', true);
       delete from public.appointments where created_at >= ${runInfo.startedAt ? `'${runInfo.startedAt}'::timestamptz` : "now()"};
       delete from public.customers where created_at >= ${runInfo.startedAt ? `'${runInfo.startedAt}'::timestamptz` : "now()"};
+      delete from public.job_applications where received_at >= ${since} or intake <> 'vollstaendig';
+      delete from public.job_vacancies where created_at >= ${since};
+      delete from private.cv_access_grants;
+      delete from private.cv_upload_slots;
+      ${rsOrig ? `update public.recruitment_settings set unsolicited_enabled = ${rsOrig.unsolicited_enabled}, privacy_notice_version = ${q(rsOrig.privacy_notice_version)},
+        retention_months = ${rsOrig.retention_months ?? "null"}, keep_on_file_months = ${rsOrig.keep_on_file_months ?? "null"},
+        retention_approved_at = null, retention_approved_by = null;` : ""}
+      ${runInfo.startedAt ? `update public.booking_settings set privacy_notice_version = ${q(runInfo.bookingPrivacy)}, staff_may_decide_own = true, staff_may_cancel_own = false;` : ""}
       delete from auth.users where email like 'e2e-%@example.com';
       delete from public.account_invitations where email like 'e2e-%@example.com';
       delete from public.employees where email like 'e2e-%@example.com';
@@ -706,13 +924,20 @@ async function cleanup() {
       (select count(*) from storage.objects where bucket_id in ('hr-documents', 'employee-photos'))::int storage_objects,
       (select count(*) from public.leave_requests)::int leave_requests, (select count(*) from public.work_schedules)::int schedules,
       (select count(*) from public.customers)::int customers, (select count(*) from public.appointments)::int appointments,
-      (select count(*) from public.notification_events)::int notification_events, (select mode::text from public.booking_settings limit 1) booking_mode`);
+      (select count(*) from public.notification_events)::int notification_events, (select mode::text from public.booking_settings limit 1) booking_mode,
+      (select count(*) from public.job_applications)::int applications, (select count(*) from public.job_vacancies)::int vacancies,
+      (select count(*) from storage.objects where bucket_id = 'applications')::int cv_files,
+      (select count(*) from private.cv_access_grants)::int cv_grants, (select count(*) from private.cv_upload_slots)::int cv_slots,
+      (select privacy_notice_version from public.recruitment_settings) recruitment_privacy, (select privacy_notice_version from public.booking_settings limit 1) booking_privacy`);
   const l = left[0] ?? {};
   check("clean-up: no auth users, identities, sessions, refresh tokens or MFA factors left",
     l.users === 0 && l.identities === 0 && l.sessions === 0 && l.refresh_tokens === 0 && l.mfa_factors === 0, JSON.stringify(l));
   check("clean-up: no profiles, employees, invitations, overrides or rate-limit rows left",
     l.profiles === 0 && l.employees === 0 && l.invitations === 0 && l.overrides === 0 && l.rate_limits === 0 && l.storage_objects === 0 && l.leave_requests === 0 && l.schedules === 0
     && l.customers === 0 && l.appointments === 0 && l.notification_events === 0 && (!runInfo.bookingMode || l.booking_mode === runInfo.bookingMode), JSON.stringify(l));
+  check("clean-up: no applications, vacancies, CV files, grants or upload slots left; privacy settings restored",
+    l.applications === 0 && l.vacancies === 0 && l.cv_files === 0 && l.cv_grants === 0 && l.cv_slots === 0
+    && (l.recruitment_privacy ?? null) === (runInfo.recruitment?.privacy_notice_version ?? null) && (l.booking_privacy ?? null) === (runInfo.bookingPrivacy ?? null), JSON.stringify(l));
 }
 
 try {

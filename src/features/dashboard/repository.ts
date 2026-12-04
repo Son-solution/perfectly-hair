@@ -1,8 +1,8 @@
 import "server-only";
 import { z } from "zod";
 import {
-  appointment, attendanceRecord, callbackRequest, commissionRule, customer, employee, jobApplication, leaveRequest, payrollAdjustment, payrollProfile,
-  type Appointment, type AttendanceRecord, type CallbackRequest, type CommissionRule, type Customer, type Employee, type JobApplication,
+  appointment, attendanceRecord, commissionRule, customer, employee, jobApplication, leaveRequest, payrollAdjustment, payrollProfile,
+  type Appointment, type AttendanceRecord, type CommissionRule, type Customer, type Employee, type JobApplication,
   type LeaveRequest, type PayrollAdjustment, type PayrollProfile,
 } from "./domain";
 import * as mock from "./mock/data";
@@ -26,7 +26,6 @@ function data() {
     z.array(payrollProfile).parse(mock.payrollProfiles);
     z.array(payrollAdjustment).parse(mock.payrollAdjustments);
     z.array(customer).parse(mock.customers);
-    z.array(callbackRequest).parse(mock.callbackRequests);
     z.array(jobApplication).parse(mock.applications);
     z.array(commissionRule).parse(mock.commissionRules);
     // Reference checks: every appointment points at an existing customer.
@@ -69,9 +68,6 @@ export async function getServiceCatalogue() {
 }
 export async function listCustomers(): Promise<Customer[]> {
   return [...data().customers].sort((a, b) => a.name.localeCompare(b.name, "de"));
-}
-export async function listCallbackRequests(): Promise<CallbackRequest[]> {
-  return [...data().callbackRequests].sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
 }
 /** Admin-only (Phase 5B: RLS + private storage bucket). Never exposed to staff. */
 export async function listApplications(): Promise<JobApplication[]> {

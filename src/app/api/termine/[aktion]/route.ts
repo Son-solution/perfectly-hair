@@ -41,6 +41,7 @@ const SCHEMAS = {
   "marketing-widerruf": z.object({ id: uuid }),
   zusammenfuehren: z.object({ keepId: uuid, removeId: uuid, reason: z.string().trim().min(5).max(300) }),
   anonymisieren: z.object({ id: uuid, reason: z.string().trim().min(5).max(300) }),
+  einstellungen: z.object({ privacyVersion: z.string().trim().max(40).nullable(), staffMayDecide: z.boolean(), staffMayCancel: z.boolean() }),
 } as const;
 type Action = keyof typeof SCHEMAS;
 
@@ -48,6 +49,7 @@ const PERMISSION: Record<Action, Permission[]> = {
   erstellen: ["appointments.manage"], aktion: [], konflikte: ["appointments.manage"],
   "kunden-suche": ["customers.view"], "kunde-anlegen": ["customers.view"], "kunde-speichern": ["customers.view"],
   "kunde-notiz": ["customers.notes"], "marketing-widerruf": ["customers.view"], zusammenfuehren: ["customers.view"], anonymisieren: ["customers.view"],
+  einstellungen: ["settings.manage"],
 };
 
 function dbError(e: PostgrestError) {
@@ -66,7 +68,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!(aktion in SCHEMAS)) return json(404, { ok: false, message: "Unbekannte Aktion." });
   const action = aktion as Action;
   const { supabase, apply } = createRouteClient(request);
-  const guard = requireApi(await loadAuthContext(supabase), { permissions: PERMISSION[action] });
+  const guard = requireApi(await loadAuthContext(supabase), { permissions: PERMISSION[action], mfa: action === "einstellungen" });
   if (!guard.ok) return apply(guard.response);
   if (!(await withinRateLimit("termine_actor", guard.userId, 600, 3600))) return apply(json(429, { ok: false, message: "Zu viele Aktionen. Bitte später erneut versuchen." }));
   const parsed = SCHEMAS[action].safeParse(await request.json().catch(() => null));
@@ -126,5 +128,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return out((await supabase.from("customers").update({ marketing_consent_at: null, marketing_consent_source: null, marketing_withdrawn_at: new Date().toISOString() }).eq("id", b.id)).error);
     case "zusammenfuehren": return out((await supabase.rpc("merge_customers", { p_keep: b.keepId, p_remove: b.removeId, p_reason: b.reason })).error);
     case "anonymisieren": return out((await supabase.rpc("anonymize_customer", { p_customer: b.id, p_reason: b.reason })).error);
+    case "einstellungen": {
+      // RLS: settings.manage + MFA; one row per location (all locations share these decisions)
+      const { data, error } = await supabase.from("booking_settings")
+        .update({ privacy_notice_version: b.privacyVersion || null, staff_may_decide_own: b.staffMayDecide, staff_may_cancel_own: b.staffMayCancel })
+        .not("location_id", "is", null).select("location_id");
+      if (!error && !data?.length) return apply(json(403, { ok: false, message: "Für diese Aktion fehlt die Berechtigung." }));
+      return out(error);
+    }
   }
 }

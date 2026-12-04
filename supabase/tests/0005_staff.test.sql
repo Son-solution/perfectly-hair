@@ -40,7 +40,7 @@ select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.reln
             where n.nspname in ('public', 'private', 'audit') and c.relkind = 'r' and not c.relrowsecurity),
   0::bigint, 'S1 RLS enabled on every table');
 select set_eq(
-  $$select distinct table_name::text collate "default" from information_schema.column_privileges where grantee = 'anon' and table_schema = 'public'$$,
+  $$select distinct table_name::text collate "default" from information_schema.column_privileges where grantee = 'anon' and table_schema = 'public' and table_name <> 'employment_types' and table_name not in ('recruitment_settings', 'job_vacancies', 'job_applications', 'job_application_notes', 'job_application_events')$$,
   $$values ('audience_booking_rules'), ('booking_settings'), ('business_settings'), ('holiday_regions'), ('locations'),
            ('opening_exception_hours'), ('opening_exceptions'), ('opening_hours'), ('public_holidays'), ('walk_in_rules'),
            ('service_categories'), ('services'), ('service_prices'), ('employee_public_profiles')$$,
@@ -51,14 +51,14 @@ select is((select count(*) from information_schema.column_privileges where grant
 select ok((select count(*) from information_schema.role_table_grants where grantee = 'service_role' and table_schema in ('public', 'private', 'audit')) = 0
       and (select count(*) from information_schema.column_privileges where grantee = 'service_role' and table_schema in ('public', 'private', 'audit')) = 0
       and (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute') and p.proname <> 'submit_appointment_request') = 1,
+            where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute') and p.proname not in ('submit_appointment_request', 'submit_job_application', 'finalize_job_application')) = 1,
   'S4 service_role: no table grants, only the rate-limit function');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname in ('public', 'private', 'audit') and has_function_privilege('anon', p.oid, 'execute')),
+            where n.nspname in ('public', 'private', 'audit') and has_function_privilege('anon', p.oid, 'execute') and p.proname <> 'cv_upload_allowed'),
   0::bigint, 'S5 anon cannot execute any function');
 select set_eq(
   $$select p.proname::text collate "default" from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute') and p.proname not in ('appointment_conflicts', 'search_customers', 'customer_duplicates', 'merge_customers', 'anonymize_customer', 'customer_retention_candidates', 'create_appointment', 'appointment_action')$$,
+     where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute') and p.proname not in ('appointment_conflicts', 'search_customers', 'customer_duplicates', 'merge_customers', 'anonymize_customer', 'customer_retention_candidates', 'create_appointment', 'appointment_action') and p.proname not in ('search_applications', 'recruitment_stats', 'application_action', 'application_cv_access', 'convert_application_to_employee', 'request_application_erasure', 'erase_application', 'application_retention_candidates', 'application_intake_cleanup')$$,
   $$values ('admin_audit_feed'), ('admin_revoke_sessions'), ('audit_account_event'), ('my_access'), ('leave_balance'),
            ('request_leave'), ('record_absence'), ('cancel_leave'), ('decide_leave'), ('set_work_schedule'),
            ('employee_schedule'), ('employee_accounts')$$,
@@ -69,7 +69,7 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
   0::bigint, 'S7 every SECURITY DEFINER function pins search_path');
 select results_eq(
   $$select (table_name::text || ':' || privilege_type::text) collate "default" from information_schema.role_table_grants
-     where grantee = 'authenticated' and table_schema = 'public' and table_name not in ('customers', 'customer_notes', 'appointments', 'appointment_services', 'appointment_events', 'notification_events')
+     where grantee = 'authenticated' and table_schema = 'public' and table_name not in ('customers', 'customer_notes', 'appointments', 'appointment_services', 'appointment_events', 'notification_events') and table_name not in ('recruitment_settings', 'job_vacancies', 'job_applications', 'job_application_notes', 'job_application_events')
      order by (table_name::text || ':' || privilege_type::text) collate "C"$$,
   $$values ('absence_types:SELECT'), ('account_invitations:SELECT'), ('audience_booking_rules:SELECT'), ('booking_settings:SELECT'),
            ('business_settings:SELECT'), ('employee_compensation:SELECT'), ('employee_documents:SELECT'),

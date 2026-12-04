@@ -89,22 +89,22 @@ select is(
 
 select is(
   (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname in ('public', 'private', 'audit') and has_function_privilege('anon', p.oid, 'execute')),
+    where n.nspname in ('public', 'private', 'audit') and has_function_privilege('anon', p.oid, 'execute') and p.proname <> 'cv_upload_allowed'),
   0::bigint, 'A8 anon cannot execute any function in public/private/audit');
 -- auth_rate_limit_hit is the only service_role function, allow-listed in Step 4 (checked in 0004).
 select is(
   (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute')
-      and p.proname not in ('auth_rate_limit_hit', 'submit_appointment_request')),
+      and p.proname not in ('auth_rate_limit_hit', 'submit_appointment_request', 'submit_job_application', 'finalize_job_application')),
   0::bigint, 'A9 service_role cannot execute any function in public/private/audit');
 
 select ok(not has_schema_privilege('authenticated', 'audit', 'usage')
       and not has_schema_privilege('anon', 'audit', 'usage')
       and not has_schema_privilege('service_role', 'audit', 'usage'),
   'A10 no API role can use the audit schema');
-select ok(not has_schema_privilege('anon', 'private', 'usage')
-      and not has_schema_privilege('service_role', 'private', 'usage'),
-  'A11 anon and service_role cannot use the private schema');
+select ok(not has_schema_privilege('service_role', 'private', 'usage')
+      and (select count(*) from information_schema.table_privileges where grantee = 'anon' and table_schema = 'private') = 0,
+  'A11 service_role cannot use the private schema; anon reads no private table (only the Step-7 upload check, see 0007)');
 
 -- -------------------------------------------------------------------------------------
 -- B. Seed data

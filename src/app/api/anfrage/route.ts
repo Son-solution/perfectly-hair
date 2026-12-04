@@ -4,8 +4,10 @@ import { demoMode } from "@/features/demo/config";
 import { clientIp, json, sameOrigin } from "@/features/auth/http";
 import { allWithinRateLimits } from "@/features/auth/rate-limit";
 import { isSupabaseConfigured } from "@/lib/env";
-import { hasServerEnv, requireServerEnv } from "@/lib/env.server";
+import { hasServerEnv } from "@/lib/env.server";
+import { verifyTurnstile } from "@/features/forms/turnstile";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { createSupabasePublicClient } from "@/lib/supabase/public";
 
 /**
  * Public appointment REQUEST ("Termin anfragen & Rückruf erhalten"). Creates a request, never a
@@ -13,9 +15,10 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
  *   same origin → honeypot → rate limit (IP + phone) → Cloudflare Turnstile → database RPC.
  * The RPC (secret key only) re-checks every booking rule with server time: booking enabled,
  * area, date window, opening hours, closing-time buffer, walk-in rule, service offered,
- * duplicate submissions. Without TURNSTILE_SECRET_KEY the endpoint stays disabled.
+ * duplicate submissions. Without TURNSTILE_SECRET_KEY or without a configured privacy-notice
+ * version (booking_settings.privacy_notice_version, set by the owner once the Datenschutz text is
+ * final) the endpoint stays disabled.
  */
-const PRIVACY_NOTICE_VERSION = "2026-12"; // version of the Datenschutzhinweise shown with the form
 
 const schema = z.object({
   firstName: z.string().trim().min(1).max(60),
@@ -49,18 +52,6 @@ const MESSAGES: Record<string, string> = {
 };
 const unavailable = () => json(503, { ok: false, message: "Online-Anfragen sind derzeit nicht verfügbar. Bitte rufen Sie uns an." });
 
-async function verifyTurnstile(token: string, ip: string): Promise<boolean> {
-  const body = new URLSearchParams({ secret: requireServerEnv("TURNSTILE_SECRET_KEY"), response: token });
-  if (ip !== "unknown") body.set("remoteip", ip);
-  try {
-    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body, signal: AbortSignal.timeout(8000) });
-    const data = (await res.json()) as { success?: boolean };
-    return data.success === true;
-  } catch {
-    return false;
-  }
-}
-
 export async function POST(request: NextRequest) {
   if (demoMode) return new NextResponse(null, { status: 404 });
   if (!isSupabaseConfigured() || !hasServerEnv("TURNSTILE_SECRET_KEY") || !hasServerEnv("SUPABASE_SECRET_KEY")) return unavailable();
@@ -81,11 +72,15 @@ export async function POST(request: NextRequest) {
     return json(400, { ok: false, message: "Die Sicherheitsprüfung ist fehlgeschlagen. Bitte versuchen Sie es erneut." });
   }
 
+  const { data: settings } = await createSupabasePublicClient().from("booking_settings").select("privacy_notice_version").limit(1).maybeSingle();
+  const privacyVersion = (settings?.privacy_notice_version as string | null | undefined) ?? null;
+  if (!privacyVersion) return unavailable();
+
   const { data, error } = await createSupabaseAdminClient().rpc("submit_appointment_request", {
     p: {
       first_name: d.firstName, last_name: d.lastName, phone: d.phone, email: d.email || null, audience: d.category,
       service_id: d.serviceId, date: d.date, time: d.time, alt_time: d.altTime || null, message: d.message || null,
-      privacy_version: PRIVACY_NOTICE_VERSION, marketing: d.marketing === true,
+      privacy_version: privacyVersion, marketing: d.marketing === true,
     },
   });
   if (error) {

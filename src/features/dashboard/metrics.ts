@@ -4,7 +4,7 @@
  * Client-safe (pure). Definitions are documented in docs/DASHBOARDS.md §6.
  */
 import { addDays, effective, isoWeekday, scheduledMinutes, workedMinutes } from "./calc";
-import type { Appointment, AttendanceRecord, CallbackRequest, CommissionRule, Employee, JobApplication, LeaveRequest } from "./domain";
+import type { Appointment, AttendanceRecord, CommissionRule, Employee, JobApplication, LeaveRequest } from "./domain";
 
 export type Period = { from: string; to: string }; // inclusive YYYY-MM-DD
 export type PeriodKind = "tag" | "woche" | "monat" | "individuell";
@@ -39,10 +39,6 @@ export const openAppointmentRequests = (all: Appointment[], today: string) =>
 export const confirmedUpcoming = (all: Appointment[], today: string) =>
   all.filter((a) => a.status === "confirmed" && day(a.start) >= today);
 
-/** M4 Callback requests that still need action. */
-export const openCallbacks = (all: CallbackRequest[]) =>
-  all.filter((r) => r.status === "neu" || r.status === "in_bearbeitung" || r.status === "nicht_erreicht");
-
 /** M5 New job applications (not yet reviewed). */
 export const newApplications = (all: JobApplication[]) => all.filter((a) => a.status === "neu");
 
@@ -54,10 +50,10 @@ export const openCorrectionRequests = (all: AttendanceRecord[]) =>
 export const openLeaveRequests = (all: LeaveRequest[]) => all.filter((l) => l.status === "beantragt");
 
 /** Navigation badges — one source of truth. */
-export function navBadges(x: { appointments: Appointment[]; attendance: AttendanceRecord[]; leave: LeaveRequest[]; callbacks: CallbackRequest[]; applications: JobApplication[]; today: string }) {
+export function navBadges(x: { appointments: Appointment[]; attendance: AttendanceRecord[]; leave: LeaveRequest[]; applications: JobApplication[]; today: string }) {
   return {
-    "/admin/appointments": openAppointmentRequests(x.appointments, x.today).length,
-    "/admin/callbacks": openCallbacks(x.callbacks).length,
+    // one request inbox ("Terminanfragen" = open appointment requests; Step 7 merged the old callback board)
+    "/admin/callbacks": openAppointmentRequests(x.appointments, x.today).length,
     "/admin/attendance": openCorrectionRequests(x.attendance).length,
     "/admin/leave": openLeaveRequests(x.leave).length,
     "/admin/applications": newApplications(x.applications).length,

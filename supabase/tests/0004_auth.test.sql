@@ -49,11 +49,11 @@ select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.reln
   0::bigint, 'S1 RLS enabled on every table in public, private and audit');
 select results_eq(
   $$select p.oid::regprocedure::text collate "default" from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute') and p.proname <> 'submit_appointment_request'$$,
+     where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute') and p.proname not in ('submit_appointment_request', 'submit_job_application', 'finalize_job_application')$$,
   $$values ('auth_rate_limit_hit(text,text,integer,integer)')$$,
   'S2 service_role may execute exactly one function: the rate limiter');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname in ('public', 'private', 'audit') and has_function_privilege('anon', p.oid, 'execute')),
+            where n.nspname in ('public', 'private', 'audit') and has_function_privilege('anon', p.oid, 'execute') and p.proname <> 'cv_upload_allowed'),
   0::bigint, 'S3 anon cannot execute any function');
 select set_eq(
   $$select p.proname::text collate "default" from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -66,7 +66,7 @@ select ok((select count(*) from information_schema.role_table_grants where grant
   'S5 service_role has no table or column privileges anywhere (incl. rate-limit table)');
 select set_eq(
   $$select distinct table_name::text collate "default" from information_schema.column_privileges
-     where grantee = 'anon' and table_schema = 'public' and table_name <> 'employee_public_profiles'$$,
+     where grantee = 'anon' and table_schema = 'public' and table_name <> 'employee_public_profiles' and table_name <> 'employment_types' and table_name not in ('recruitment_settings', 'job_vacancies', 'job_applications', 'job_application_notes', 'job_application_events')$$,
   $$values ('audience_booking_rules'), ('booking_settings'), ('business_settings'), ('holiday_regions'),
            ('locations'), ('opening_exception_hours'), ('opening_exceptions'), ('opening_hours'),
            ('public_holidays'), ('walk_in_rules'), ('service_categories'), ('services'), ('service_prices')$$,
@@ -78,7 +78,7 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
 select results_eq(
   $$select (table_name::text || ':' || privilege_type::text) collate "default" from information_schema.role_table_grants
      where grantee = 'authenticated' and table_schema = 'public'
-       and table_name in (select distinct table_name from information_schema.role_table_grants where grantee = 'authenticated' and table_schema = 'public' and table_name not in ('absence_types', 'employee_compensation', 'employee_documents', 'employee_locations', 'employee_notes', 'employee_public_profiles', 'employment_history', 'employment_types', 'leave_adjustments', 'leave_entitlements', 'leave_requests', 'schedule_exception_shifts', 'schedule_exceptions', 'work_schedule_shifts', 'work_schedules') and table_name not in ('customers', 'customer_notes', 'appointments', 'appointment_services', 'appointment_events', 'notification_events'))
+       and table_name in (select distinct table_name from information_schema.role_table_grants where grantee = 'authenticated' and table_schema = 'public' and table_name not in ('absence_types', 'employee_compensation', 'employee_documents', 'employee_locations', 'employee_notes', 'employee_public_profiles', 'employment_history', 'employment_types', 'leave_adjustments', 'leave_entitlements', 'leave_requests', 'schedule_exception_shifts', 'schedule_exceptions', 'work_schedule_shifts', 'work_schedules') and table_name not in ('customers', 'customer_notes', 'appointments', 'appointment_services', 'appointment_events', 'notification_events') and table_name not in ('recruitment_settings', 'job_vacancies', 'job_applications', 'job_application_notes', 'job_application_events'))
      order by (table_name::text || ':' || privilege_type::text) collate "C"$$,
   $$values ('account_invitations:SELECT'), ('audience_booking_rules:SELECT'), ('booking_settings:SELECT'),
            ('business_settings:SELECT'), ('employee_services:DELETE'), ('employee_services:SELECT'),
@@ -93,8 +93,8 @@ select results_eq(
            ('service_prices:DELETE'), ('service_prices:SELECT'), ('services:SELECT'),
            ('walk_in_rules:DELETE'), ('walk_in_rules:SELECT')$$,
   'S8 authenticated table privileges on Step-1–4 tables unchanged (cumulative: 0005)');
-select ok(not has_schema_privilege('service_role', 'private', 'usage') and not has_schema_privilege('anon', 'private', 'usage'),
-  'S9 rate-limit table unreachable: no private-schema usage for service_role/anon');
+select ok(not has_schema_privilege('service_role', 'private', 'usage') and not has_table_privilege('anon', 'private.auth_rate_limits', 'select, insert, update, delete'),
+  'S9 rate-limit table unreachable for service_role/anon');
 
 -- -------------------------------------------------------------------------------------
 -- M. my_access()

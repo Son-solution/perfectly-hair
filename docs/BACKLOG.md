@@ -3,7 +3,7 @@
 Living list. Every feature that was deferred, prepared without UI, or is still running on demo
 data. Ordered by phase; items move to "done" only after implementation + tests.
 
-Last update: 2026-12-04 (after Step 6).
+Last update: 2026-12-04 (after Step 7).
 
 ## A. Final dashboard integration phase (deferred by owner decision 2026-12-04)
 | # | Feature | Prepared in | State |
@@ -19,12 +19,12 @@ Last update: 2026-12-04 (after Step 6).
 | A9 | Settings UI for salon data, hours, exceptions, holidays, booking/walk-in rules, booking mode switch | Step 2 tables | Settings page still demo (read-only from content files) |
 | A10 | Services & prices editor saving to the database | Step 3 tables | editor validates only, saves nothing |
 | A11 | Website reads business data, hours, services, prices from the database (content repository switch) | Steps 2–3 | website still reads `src/content/data/*` |
-| A12 | "Terminanfragen" board (`/admin/callbacks`) on real data, merged with Termine → Anfragen | Step 6 | demo; requests live under Termine |
-| A13 | Staff overview widgets (pending requests, next appointment) and admin overview tiles on real data | Step 6 | demo |
 | A14 | Location filter / multi-location in the appointment UI | Step 6 (data model ready) | single location |
-| A15 | Settings toggles "Mitarbeiter dürfen eigene Anfragen annehmen / Termine stornieren" saving to `booking_settings` | Step 6 | columns ready, settings UI demo |
 | A16 | Positioned breaks (start time) so appointments can be checked against breaks | Step 5/6 | breaks are minutes only |
 | A17 | Service durations per audience maintained in the catalogue (needed for online slot booking) | Step 3 | all NULL, admin enters duration on confirmation |
+| A18 | Interview calendar invitation / several interviews per application | Step 7 | one interview (date, time, note) |
+| A19 | Overview cards for attendance, revenue and reports on real data | Step 7 (placeholders) | Steps 8–9 |
+| A20 | Optional automatic cancellation of open appointments when a customer requests erasure | Step 6/7 | owner decision; today: cancel first, then anonymise |
 
 ## B. Later implementation steps (planned)
 | # | Feature | Step |
@@ -34,7 +34,6 @@ Last update: 2026-12-04 (after Step 6).
 | B3 | Notifications (in-app, Realtime), e-mail outbox (Resend), internal messaging, announcements | 10 |
 | B4 | CMS (pages, sections, media, gallery, navigation) | 11 |
 | B5 | Retention policies, legal holds, report-only → enforced deletion after approval | 12 |
-| B6 | Job applications (private CV bucket, retention) | 7 |
 | B7 | PDF/Excel reports | 9/12 |
 
 ## C. Production readiness (open)
@@ -49,7 +48,10 @@ Last update: 2026-12-04 (after Step 6).
 | C7 | Legal confirmations: leave rules (§19.5), retention periods (§6/§11.7), Datenschutz texts |
 | C8 | Vercel production environment variables; never set test variables there |
 | C9 | Cloudflare Turnstile site + keys (`NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`); public request form stays disabled until then |
-| C10 | Datenschutz text for appointment requests (Turnstile, data, legal basis Art. 6 (1) b, optional marketing consent) |
+| C10 | Datenschutz text for appointment requests AND applications (Turnstile, data, legal basis Art. 6 (1) b, optional marketing / talent-pool consent); then set both privacy-notice versions in the dashboard |
+| C11 | Virus scanning of uploaded CVs (today: signature checks + quarantine heuristic only) — decide on a free self-hosted scanner or a paid service |
+| C12 | Recruitment owner decisions: retention period after rejection (proposal 6 months), talent-pool duration, unsolicited applications yes/no, who gets `applications.manage` |
 
 ## Done
-- Steps 1–6 (see docs/PHASE_5B_ARCHITECTURE.md §14–20).
+- Steps 1–7 (see docs/PHASE_5B_ARCHITECTURE.md §14–21).
+- Former A12 (request inbox), A13 (overview tiles), A15 (staff decision toggles), B6 (job applications) — Step 7.

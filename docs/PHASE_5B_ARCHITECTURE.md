@@ -1712,3 +1712,171 @@ titles, pay amounts) are redacted in `audit.log`.
   approved), admin "Bewerbungen" board with real data, confidential notes, signed-URL access logged
   in `audit.access_log`.
 - Merge the demo "Terminanfragen" board into the real request inbox (L4).
+
+> L4 and L5 were resolved in Step 7 (§21.7). L2, L3 and L6–L8 remain open (BACKLOG).
+
+---
+
+## 21. Step 7 — Recruitment & job applications (APPLIED 2026-12-04)
+
+### 21.1 Files
+| Area | Files |
+| --- | --- |
+| Database | migrations `20261204180000_recruitment` + `20261204181000_recruitment_fix`, rollbacks, test `0007_recruitment.test.sql` (103) |
+| Public | `/api/bewerbung` (multipart), `src/features/recruitment/{pdf,public,types}.ts`, `src/components/forms/ApplicationForm.tsx` (live mode), `src/components/sections/LiveForms.tsx`, shared `useTurnstile.ts` + `features/forms/turnstile.ts` |
+| Admin | `/api/bewerbungen/[aktion]`, `/api/bewerbungen/lebenslauf` (download), `src/features/recruitment/repository.ts`, `src/components/dashboard/recruitment/ApplicationsLive.tsx`, page `/admin/applications` |
+| Cleanup Step 6 | `/admin/callbacks` = real request inbox (`LiveAppointmentsPage`), `BookingSettingsCard`, live admin/staff overviews (`components/dashboard/overview/*`), real navigation badges + notification centre (`features/dashboard/live-overview.ts`); demo callback board and its mock data removed |
+| Tooling | `build-remote-test.mjs`: `%` in labels escaped |
+
+### 21.2 Data model
+| Object | Purpose |
+| --- | --- |
+| `recruitment_settings` (1 row) | `unsolicited_enabled` (default on: the existing Karriere text invites unsolicited applications), `privacy_notice_version` (NULL = public form off), `retention_months` + approved at/by (NULL = not approved), `keep_on_file_months` (NULL = optional consent not offered) |
+| `job_vacancies` | title, description, requirements, employment type (Step-5 types), location, status entwurf/veroeffentlicht/geschlossen/archiviert, public flag, publication date (set on publishing), optional deadline, order. **Nothing seeded.** Public = published + public + date reached + deadline not passed (salon time) |
+| `job_applications` | snapshot of the vacancy title, name, e-mail, phone, employment preference, experience, message, status (neu, in_pruefung, gespraech, angenommen, abgelehnt, zurueckgezogen, archiviert), intake state, legal basis + privacy version + timestamp, optional consent + withdrawal, CV path/size/SHA-256/scan state, interview, decision time, link to the created employee, erasure request |
+| `job_application_notes` / `job_application_events` | restricted notes; immutable history (removable only together with the application through the authorised erasure) |
+| `private.cv_upload_slots` / `private.cv_access_grants` | single-use upload paths (15 min); personal 2-minute read/delete grants |
+| `notification_events` (+`application_id`) | `application_received`, `application_status_changed` (recipients: admins with `applications.manage`; payload = reference/title/status only) |
+| `booking_settings.privacy_notice_version` | privacy version for appointment requests (replaces the Step-6 constant) |
+
+**Not collected:** date of birth, photo, nationality, marital status, health data, salary expectations.
+
+### 21.3 Access
+- **Staff:** no access at all — no applications, history, notes or notifications.
+- **Admins and super admins:** need `applications.manage` (role default, can be revoked per user)
+  **and** MFA. Converting to an employee additionally needs `employees.manage`.
+- **Writes:**
+  - applications only through RPCs: `application_action` (status, interview, consent withdrawal,
+    CV release), `convert_application_to_employee`, `request_application_erasure`,
+    `erase_application`, `application_intake_cleanup`;
+  - vacancies, settings and notes column-wise under RLS;
+  - status transitions enforced by trigger.
+- **Secret key:** may execute exactly four functions (`auth_rate_limit_hit`,
+  `submit_appointment_request`, `submit_job_application`, `finalize_job_application`) and has no
+  table or storage use.
+- **anon:** reads published vacancies, the form state and employment-type labels; executes only
+  `private.cv_upload_allowed`. That function is evaluated by the storage policy; the private
+  schema is not exposed by the API, and anon reads no private table.
+
+### 21.4 CV handling (bucket `applications`)
+1. **Server checks, the file is treated as untrusted:**
+   - size ≤ 5 MB (body limit + file);
+   - declared type `application/pdf`;
+   - real signature `%PDF-` at offset 0 and `%%EOF`;
+   - the extension is never used.
+2. **Active content:** a heuristic looks for `/JavaScript`, `/JS`, `/Launch`, embedded files,
+   RichMedia, XFA, `/Encrypt`, `/AA`, `/SubmitForm` and `/ImportData`. A file with any of these is
+   stored in **quarantine**: it cannot be downloaded until an admin reviews it and releases it with
+   a reason (audited).
+3. **Upload path:**
+   - `submit_job_application` (secret key, after Turnstile) reserves a random path
+     `<application>/<random>.pdf`;
+   - the server uploads with the **anonymous** key: the storage policy allows exactly this unused,
+     unexpired path, insert only, no overwrite;
+   - `finalize_job_application` verifies that the stored object exists with the expected size and
+     type.
+4. **No orphans:**
+   - upload failed and no file stored → the record is deleted at once;
+   - file stored but not finalised (server crash) → after 1 h the record counts as aborted, and
+     "Abgebrochene Eingänge aufräumen" (admin) deletes the file through the Storage API with the
+     admin's session and then the record. Orphan files without a record are found the same way.
+5. **Download:** only through `/api/bewerbungen/lebenslauf`:
+   - `application_cv_access` writes `audit.access_log` and issues a personal 2-minute grant;
+   - the server fetches the file with the admin's session;
+   - it is served as an attachment with `Content-Security-Policy: sandbox`, `nosniff` and
+     `no-store`.
+   A direct Storage API call without that logged grant returns nothing. There is no public URL.
+6. **Remaining limitations:**
+   - **no virus scan** (no free service configured). The heuristic does not see content hidden
+     in compressed object streams. Prepared: a `cv_scan_status` field and the quarantine flow; a
+     real scanner (e.g. ClamAV in a worker, or a paid API after approval) can set the status later;
+   - admins should open CVs only in a PDF viewer, not in the browser.
+
+### 21.5 Workflow
+- **Transitions:**
+  - neu → in_pruefung / gespraech / abgelehnt / zurueckgezogen;
+  - in_pruefung ↔ gespraech;
+  - in_pruefung / gespraech → angenommen / abgelehnt / zurueckgezogen;
+  - angenommen → archiviert / zurueckgezogen (not after conversion);
+  - abgelehnt / zurueckgezogen → archiviert.
+- **Interview:** planning one moves the status to "Gespräch"; past dates are refused.
+- **No automatic messages** to applicants: notification events are prepared only (Step 10).
+- **Conversion to an employee:**
+  - only accepted applicants, with an explicit confirmation checkbox, and only once (also blocked
+    when an employee with the same e-mail exists);
+  - transfers name, e-mail, phone, position, employment type and start date;
+  - **no** notes, CV or history are transferred, and no login is created;
+  - the invitation stays the existing workflow in the employee profile;
+  - audited (`application_converted`).
+
+### 21.6 Privacy & retention (assumptions to be confirmed ⚖)
+- **Legal basis:** Art. 6 (1) b GDPR / § 26 BDSG (application procedure). After ECJ C-34/21 the
+  employer should cite Art. 6 (1) b GDPR in the privacy notice.
+- **Retention after rejection or withdrawal:** proposal 6 months. Reasoning: the AGG § 15 (4)
+  claim period of 2 months plus the § 61b ArbGG filing period of 3 months, plus a buffer.
+  - The period counts only as approved when the owner enters it (`retention_approved_at/by`).
+  - Until then the report uses the proposal and labels it "nicht freigegeben".
+- **Longer retention (talent pool):** only with a separate, optional, revocable consent
+  (Art. 6 (1) a, Art. 7), offered only when `keep_on_file_months` is set. A withdrawal is recorded
+  with a timestamp.
+- **No automatic deletion:** `application_retention_candidates` is a report.
+- **Erasure:** per application, with a reason. Order: the request (grant) → delete the file via the
+  Storage API → delete the record (notes, history, notifications cascade). If the file still exists
+  the record is kept. The audit trail keeps only the action and the reason; personal values are
+  redacted in all audit rows of applications and notes.
+- **Owner decisions** (HANDOVER):
+  - privacy-notice version and text;
+  - whether unsolicited applications are accepted;
+  - the retention period;
+  - whether the optional talent pool is offered, and for how long;
+  - who besides the owner gets `applications.manage`.
+
+### 21.7 Appointment cleanup (Step 6 open items)
+| Item | Result |
+| --- | --- |
+| Old "Terminanfragen" board (L4) | `/admin/callbacks` now shows the real request inbox (same component and data as Termine, view "Anfragen"). The demo `CallbacksBoard`, its mock data and type were removed; in preview mode the page shows the demo appointments filtered to "Angefragt". Navigation unchanged |
+| Overview tiles (L5) | Live admin overview: today's appointments, open requests, confirmed upcoming, new applications, absences. Live staff overview: own requests, today, next appointment, next shifts. Navigation badges and notification centre use real data. Attendance and revenue cards show "follows in Steps 8–9" instead of estimates |
+| A15 | Settings card on Termine/Terminanfragen: privacy version + "staff may accept/decline own requests" + "staff may cancel own appointments" (`settings.manage` + MFA) |
+| Privacy notice configuration | Appointment requests now need `booking_settings.privacy_notice_version` as well (the Step-6 constant was removed); the form stays inactive without it |
+| Turnstile configuration | Unchanged: both keys required (C9) |
+| Unknown service durations (L3) | Unchanged by design — no invented durations. Owner decision: durations per service and area (A17) |
+| Breaks without position (L2) | Unchanged — needs an owner decision (fixed break times or "flexible"); A16 |
+| GDPR erasure with open appointments | Kept as is: anonymisation is refused while open or future appointments exist; the admin cancels them first (with a reason), then anonymises. Alternative (automatic cancellation on erasure) needs an owner decision — documented, not built |
+
+### 21.8 Execution record
+| # | Action | Result |
+| --- | --- | --- |
+| 1 | No real data | 0 users, employees, customers, appointments, applications, vacancies, CV files |
+| 2 | Dry run + rollback rehearsal in one forced-rollback transaction | all statements OK, rolled back |
+| 3 | **New: tests before the push** — migration + every suite 0001–0007 in forced-rollback trials | 530/530 before anything was applied (cumulative grant lists of 0001–0006 scoped to Step 7) |
+| 4 | `db push` 180000 | applied |
+| 5 | pgTAP on the applied database | 530/530 |
+| 6 | First E2E run found one bug: an admin could not **publish** a vacancy (BEFORE trigger `vacancy_defaults` ran with the caller's rights and called `private.salon_today()` → 42501). The pgTAP fixtures had published only as owner | fix migration 181000 (SECURITY DEFINER, pinned search_path) + regression tests V0b/V0c; proven: without the fix V0b fails. Trial of all suites with the fix before the push |
+| 7 | `db push` 181000; pgTAP on the applied database | **532/532** (0007: 103) |
+| 8 | E2E: test-side clean-up of CV files | First version marked complete applications as "aborted" and called the intake clean-up → refused (42501) by the immutable-history guard, one test PDF stayed in storage. Fixed in the test: remaining applications are removed through the regular erasure (file → record), orphans through the intake clean-up, both with the admin session. The preflight now tolerates orphaned CV files of interrupted runs and the run removes them through the authorised path (no SQL deletes in storage, no secret key). Expired access grants are removed in the clean-up |
+| 9 | E2E (test clock) | **223/223** (51 new: Step 7 + privacy gating of appointment requests; previously 172); clean-up verified: 0 users, employees, customers, appointments, applications, vacancies, CV files, grants, upload slots; privacy versions and booking mode restored |
+| 10 | lint, typecheck, build (normal, without preview) | green; no test-clock code in the build |
+
+### 21.9 Open / limitations
+| # | Item |
+| --- | --- |
+| M1 | No virus scanning of CVs (quarantine heuristic only); a scanner needs a decision (free self-hosted or paid service) |
+| M2 | Turnstile keys + final Datenschutz text (applications and requests) needed before the forms go live (C9, C10) |
+| M3 | No e-mails to applicants or the salon yet (Step 10). Status changes are internal only |
+| M4 | Interview: one appointment per application (date, time, note); no calendar invitation |
+| M5 | Retention periods and talent-pool duration are owner/legal decisions (not set) |
+| M6 | Previous items L2, L3, L6–L8 and C1–C10 unchanged |
+
+### 21.10 Proposed Step 8 — Attendance, working time and overtime
+- `time_entries` with **server time only** (clock in/out, breaks), no offline clocking, one open
+  entry per employee (DB constraint), device/IP hints for plausibility.
+- Correction requests by staff, approval by admins with mandatory reason, immutable history,
+  audit.
+- Daily and weekly evaluation against the Step-5 schedules: target vs actual, breaks per ArbZG § 4
+  (warnings, no automatic deduction without an owner decision), rest periods (§ 5) and max 10 h
+  (§ 3) as warnings.
+- Overtime/undertime accounts per month (no payout logic yet, Step 9), absences from Step 5
+  counted as planned time according to the documented rule.
+- Live time clock on the staff overview and `/staff/attendance`; admin attendance board with real
+  data; exports prepared for payroll (Step 9).
+- Retention of time records (MiLoG § 17: 2 years, ArbZG § 16 (2): 2 years) report-only.

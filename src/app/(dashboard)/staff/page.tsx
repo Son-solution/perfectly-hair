@@ -7,7 +7,11 @@ import { appointmentsToday, openAppointmentRequests } from "@/features/dashboard
 import { can } from "@/features/dashboard/permissions";
 import { DEMO, DEMO_STAFF_ID, getEmployee, listAppointmentsForEmployee, listAttendanceForEmployee } from "@/features/dashboard/repository";
 
+import { StaffOverviewLive } from "@/components/dashboard/overview/StaffOverviewLive";
+import { authEnabled } from "@/features/auth/config";
+
 export default async function StaffOverviewPage() {
+  if (authEnabled()) return <StaffOverviewLive />;
   const me = (await getEmployee(DEMO_STAFF_ID))!;
   const [appointments, attendance] = await Promise.all([listAppointmentsForEmployee(me.id), listAttendanceForEmployee(me.id)]);
   // Same definitions as the admin overview (features/dashboard/metrics.ts).

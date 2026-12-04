@@ -104,7 +104,7 @@ lines.push("  _chunk text;");
 lines.push("begin");
 body.forEach((stmt, idx) => {
   const isSelect = /^\s*select\b/i.test(stmt);
-  const label = stmt.replace(/\s+/g, " ").slice(0, 90).replace(/'/g, "''");
+  const label = stmt.replace(/\s+/g, " ").slice(0, 90).replace(/'/g, "''").replace(/%/g, "%%"); // % would be a RAISE placeholder
   lines.push("  begin");
   if (isSelect) {
     lines.push(`    execute format('select string_agg(v, E''\\n'') from (select (jsonb_each_text(to_jsonb(t))).value as v from (%s) t) s', ${tag}${stmt}${tag}) into _chunk;`);

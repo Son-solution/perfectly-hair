@@ -8,15 +8,17 @@ import { useApi } from "@/components/dashboard/personal/useApi";
 import type { ApptStatus, ApptView, EmployeeOption, ServiceOption } from "@/features/appointments/repository";
 import { AUDIENCE_DE, SOURCE_DE, STATUS_DE, StatusPill, addDays, dayLabel, durationOf, isoWeekday, price, when } from "./shared";
 
-type View = "anfragen" | "tag" | "woche" | "monat" | "liste";
+export type View = "anfragen" | "tag" | "woche" | "monat" | "liste";
 const API = "/api/termine";
 
 /** Admin appointments with real data: requests, calendar views, filters, actions, conflicts. */
-export function AppointmentsLive({ appointments, employees, services, today, anchor, canCustomers, now }: {
+export function AppointmentsLive({ appointments, employees, services, today, anchor, canCustomers, now, initialView }: {
   appointments: ApptView[]; employees: EmployeeOption[]; services: ServiceOption[]; today: string; anchor: string; canCustomers: boolean; now: number;
+  /** "anfragen" for the request inbox (Terminanfragen); otherwise requests first if any are open. */
+  initialView?: View;
 }) {
   const requests = appointments.filter((a) => a.status === "requested");
-  const [view, setView] = useState<View>(requests.length ? "anfragen" : "woche");
+  const [view, setView] = useState<View>(initialView ?? (requests.length ? "anfragen" : "woche"));
   const [emp, setEmp] = useState("alle");
   const [svc, setSvc] = useState("alle");
   const [status, setStatus] = useState<ApptStatus | "alle">("alle");

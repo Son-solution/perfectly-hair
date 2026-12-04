@@ -2,11 +2,15 @@ import Link from "next/link";
 import { Avatar, Badge, Card, DemoBanner, PageHeader, Stat, StatusBadge, btn } from "@/components/dashboard/ui";
 import { effective, fmtDate, fmtDuration, fmtEuro, fmtTime, monthTotals } from "@/features/dashboard/calc";
 import { LEAVE_LABEL } from "@/features/dashboard/domain";
-import { appointmentsToday, confirmedUpcoming as confirmedUpcomingOf, openAppointmentRequests, openCallbacks, plannedValueCents, periodFor } from "@/features/dashboard/metrics";
-import { DEMO, listAppointments, listAttendance, listCallbackRequests, listEmployees, listLeave } from "@/features/dashboard/repository";
+import { appointmentsToday, confirmedUpcoming as confirmedUpcomingOf, openAppointmentRequests, plannedValueCents, periodFor } from "@/features/dashboard/metrics";
+import { DEMO, listAppointments, listAttendance, listEmployees, listLeave } from "@/features/dashboard/repository";
+
+import { AdminOverviewLive } from "@/components/dashboard/overview/AdminOverviewLive";
+import { authEnabled } from "@/features/auth/config";
 
 export default async function AdminOverviewPage() {
-  const [appointments, attendance, employees, leave, callbacks] = await Promise.all([listAppointments(), listAttendance(), listEmployees(), listLeave(), listCallbackRequests()]);
+  if (authEnabled()) return <AdminOverviewLive />;
+  const [appointments, attendance, employees, leave] = await Promise.all([listAppointments(), listAttendance(), listEmployees(), listLeave()]);
   const name = (id: string | null) => {
     const e = employees.find((x) => x.id === id);
     return e ? `${e.firstName} ${e.lastName}` : "Nicht zugewiesen";
@@ -15,7 +19,6 @@ export default async function AdminOverviewPage() {
   const today = appointmentsToday(appointments, DEMO.today);
   const pending = openAppointmentRequests(appointments, DEMO.today);
   const confirmedUpcoming = confirmedUpcomingOf(appointments, DEMO.today);
-  const callbacksOpen = openCallbacks(callbacks);
   const active = employees.filter((e) => e.active);
   const clockedIn = attendance.filter((r) => r.date === DEMO.today && effective(r).clockIn && !effective(r).clockOut);
   const month = DEMO.today.slice(0, 7);
@@ -40,7 +43,7 @@ export default async function AdminOverviewPage() {
 
       <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
         <Stat label="Termine heute" value={today.length} hint={`${today.filter((a) => a.status === "completed").length} abgeschlossen · ohne Stornos`} emphasis />
-        <Stat label="Offene Terminanfragen" value={pending.length} hint={`ab heute · zzgl. ${callbacksOpen.length} Rückrufwünsche`} />
+        <Stat label="Offene Terminanfragen" value={pending.length} hint="ab heute" />
         <Stat label="Bestätigt (kommend)" value={confirmedUpcoming.length} hint="ab heute" />
         <Stat label="Aktive Mitarbeiter" value={active.length} hint={`${clockedIn.length} gerade eingestempelt`} />
       </div>
@@ -89,7 +92,7 @@ export default async function AdminOverviewPage() {
       </div>
 
       <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <Card title="Offene Anfragen" action={<Link href="/admin/appointments?status=pending" className={btn("ghost", "sm")}>Bearbeiten</Link>} padded={false}>
+        <Card title="Offene Anfragen" action={<Link href="/admin/callbacks" className={btn("ghost", "sm")}>Bearbeiten</Link>} padded={false}>
           <ul className="divide-y divide-dash-border">
             {pending.slice(0, 5).map((a) => (
               <li key={a.id} className="px-5 py-3">
