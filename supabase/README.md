@@ -1,0 +1,84 @@
+# supabase/ — database migrations, tests, rollbacks
+
+Architecture: `docs/PHASE_5B_ARCHITECTURE.md`. Nothing in this folder runs automatically.
+
+| Folder | Content |
+| --- | --- |
+| `migrations/` | Ordered SQL migrations (`<timestamp>_<name>.sql`). Applied by the Supabase CLI |
+| `tests/` | pgTAP security tests. Every migration has one. They run only against the **local** stack |
+| `rollback/` | Manual down scripts. Never applied automatically |
+| `config.toml` | Created by `npx supabase init` when Step 1 is executed (see "Local config") |
+
+## Current phase: hosted project, no Docker (decision 2026-12-04)
+
+During initial development the existing hosted project is used directly, as long as it holds
+**no real data**. `supabase test db` and `supabase db dump` need Docker and are therefore not
+used. Instead:
+
+| Task | Command (the DB URL comes from `SUPABASE_DB_URL` in `.env.local`, never typed or printed) |
+| --- | --- |
+| dry run / apply | `supabase db push --remote=<url> --dry-run` / `--yes` |
+| read-only checks | `supabase db query --remote=<url> --read-only -f <file.sql>` |
+| security tests | `node supabase/scripts/build-remote-test.mjs supabase/tests/<x>.test.sql <out.sql>` then `supabase db query --remote=<url> --yes -f <out.sql>` |
+| schema snapshot | catalog snapshot via `db query --read-only` (see `snapshots/`) |
+
+`build-remote-test.mjs` wraps the unchanged test file into one `DO` block that **always ends
+with an exception**, so Postgres rolls back every fixture and change. The test file also refuses
+to run when any auth user exists. **As soon as real accounts exist, the tests must move to a
+separate dev/staging database** (see `docs/PHASE_5B_ARCHITECTURE.md` §12 and §15).
+
+## Environments (decision D2)
+
+| Environment | Where | Data | Who applies migrations |
+| --- | --- | --- | --- |
+| **local** | Supabase CLI + Docker on the developer machine | fictional fixtures only, from tests or `seed.sql` | `npx supabase db reset` (any time) |
+| **staging** (future) | separate hosted Supabase project, EU region | synthetic data only | `npx supabase db push` after the tests pass locally |
+| **production** | existing hosted project (EU, Ireland) | real salon data only, **never test data** | `npx supabase db push` **only after written approval** of that step |
+
+Rules:
+
+1. **The CLI is never left linked to production.** Link, push and unlink in one session. Never
+   run `db reset` against a linked remote project.
+2. `seed.sql` is applied **only** to the local stack (the CLI never seeds remote projects on
+   push). Real configuration, such as permissions and the salon location, lives in migrations.
+3. `.env.local` points to the **local** stack during development. Production keys live only in
+   Vercel (Production environment) and the salon's password manager.
+4. Every migration ships with a test file and a rollback file. CI rule: `supabase test db` must be
+   green before any push.
+5. Before every production push: confirm a fresh backup exists (`docs/PHASE_5B_ARCHITECTURE.md`
+   §13).
+
+## Prerequisites (not yet installed on this machine)
+
+- Docker Desktop (Windows, WSL 2 backend)
+- Supabase CLI via `npx supabase …` (no global install needed)
+
+## Running Step 1 locally (after approval)
+
+```bash
+npx supabase init            # creates config.toml only; existing migrations are kept
+npx supabase start           # local Postgres, Auth, Studio (http://127.0.0.1:54323)
+npx supabase db reset        # applies all migrations to the local database
+npx supabase test db         # runs supabase/tests/*.test.sql (pgTAP)
+npx supabase db lint         # static checks
+```
+
+## Local config (`config.toml`) settings to set after `init`
+
+```toml
+[auth]
+enable_signup = false              # invitation-only accounts (D1/D6)
+minimum_password_length = 10
+
+[auth.email]
+enable_signup = false
+
+[auth.mfa]
+max_enrolled_factors = 10
+[auth.mfa.totp]
+enroll_enabled = true              # TOTP required for admins (D6)
+verify_enabled = true
+```
+
+The same settings must be applied in the production dashboard (Authentication → Sign In / MFA)
+before the first real account is invited.

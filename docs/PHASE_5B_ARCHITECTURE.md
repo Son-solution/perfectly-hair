@@ -1,0 +1,940 @@
+# Phase 5B — Database Architecture Proposal
+
+Status: **Conditionally approved 2026-12-04** (decisions in §10, extra requirements in §11–13).
+Where §10–14 differ from earlier sections, §10–14 win. Step 1 is prepared (§14) and **awaiting
+approval before any SQL runs**. No SQL has been executed, no table exists.
+Date: 2026-12-04. Supersedes the scattered drafts in `docs/DATABASE.md` §2–7 and
+`docs/DASHBOARDS.md` §4 once approved (those stay as history).
+
+Scope: the database, auth, permissions, security and data-protection design behind the
+**existing** website and dashboards. It changes no design, animation, route or behaviour. Every
+table maps to a Zod model that already exists:
+
+- `src/features/dashboard/domain.ts`
+- `src/content/schema.ts`
+- `src/features/forms/schemas.ts`
+- `src/features/booking/types.ts`
+
+The repository functions keep their signatures. In `src/features/dashboard/repository.ts` and
+`src/content/repository.ts` only the function bodies switch from mock data to Supabase.
+
+---
+
+## 0. Verified starting point (2026-12-04)
+
+| Check | Result |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | set |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | set, `sb_publishable_` format; Auth API answers 200 |
+| `SUPABASE_SECRET_KEY` | set, `sb_secret_` format, **server-only** (no `NEXT_PUBLIC_` prefix); Auth Admin + REST answer 200 |
+| `.env.local` | ignored by git (`.gitignore` → `.env.*`), never committed (git history checked) |
+| Database | empty: 0 auth users, no application tables |
+| Existing code | `src/lib/supabase/{client,server,admin}.ts`, `src/lib/env.ts` (zod-validated), `src/lib/env.server.ts`, `src/proxy.ts` (Next 16), `@supabase/ssr` 0.12 + `supabase-js` 2.119 installed |
+| Project region | **Ireland (eu-west-1), EU.** Confirmed by the owner (D9). The project is kept and reserved for production (D2) |
+
+---
+
+## 1. Architecture principles
+
+1. **Three layers of defence.**
+   - `src/proxy.ts` redirects signed-out users. This is convenience only.
+   - Every Server Action checks `requirePermission()`.
+   - **Postgres RLS + explicit grants are the real boundary.** If the first two layers fail,
+     RLS still holds.
+2. **The browser never talks to tables directly.** All reads and writes go through Server
+   Components and Server Actions using the user-session client (`createSupabaseServerClient`).
+   RLS applies there. The browser client is used only for Realtime notifications.
+3. **The secret key never bypasses user authorization** (`createSupabaseAdminClient`,
+   `server-only`):
+   - It is **never** used to read or write data on behalf of a signed-in user.
+   - `service_role` has **no table grants** on identity, HR, attendance, payroll or customer
+     tables. Even a leaked secret key cannot read them through the Data API (tested in §14).
+   - Its only uses:
+     - **(a) Auth Admin API calls** that have no user-level equivalent: send an invitation, ban a
+       deactivated account, reset a lost MFA factor. Each call happens only **after** the
+       caller's permission has been verified with their own session (`requirePermission` + MFA),
+       and the database part of the action is written with the caller's session, so RLS and the
+       audit log apply.
+     - **(b) Anonymous public forms:** one RPC per form, executable only by `service_role`. It is
+       called after Turnstile, rate limit and Zod validation. There is no user identity to
+       bypass; the RPC can only insert one request.
+     - **(c) E-mail outbox:** sending only, through RPCs limited to the outbox. Reminders and
+       retention run inside the database (`pg_cron`), not with the secret key.
+4. **State machines live in the database.** Appointment status, attendance clock and leave
+   decisions go through `security definer` RPCs that check permissions and transitions. Plain
+   CRUD goes through RLS, for example settings and prices.
+5. **Append-only where the law or trust requires it**:
+   - attendance events and corrections;
+   - status histories;
+   - notes;
+   - audit log.
+   No UPDATE or DELETE is granted on these tables to any client role.
+6. **Conventions** (unchanged from DATABASE.md):
+   - `uuid` primary keys;
+   - `timestamptz` in UTC, displayed in `Europe/Berlin`;
+   - money in integer cents;
+   - `created_at` / `updated_at` on mutable tables;
+   - `snake_case` names;
+   - German enum values where the UI already uses them (`neu`, `urlaub`, …).
+7. **Schemas**:
+   - `public`: exposed via the Data API, RLS on every table.
+   - `private`: helpers, rate limits, outbox. Not exposed.
+   - `audit`: audit log. Not exposed.
+
+---
+
+## 2. Authentication & roles
+
+| Topic | Decision |
+| --- | --- |
+| Who signs in | **Admins and staff only.** Customers do **not** get accounts at launch: booking mode is `REQUEST_ONLY`, so customers are CRM records. Customer accounts can be added later with a `customer` role without changing this schema. |
+| Method | E-mail + password (own password, set by the employee from the invitation link). Password reset by e-mail. |
+| Sign-up | **Public sign-ups disabled** in Supabase Auth. Accounts are created only by invitation:<br>1. The admin's own session inserts an `account_invitations` row (RLS + audit).<br>2. The Server Action sends the invite e-mail (`auth.admin.inviteUserByEmail`, use (a) in §1.3).<br>3. A database trigger on `auth.users` creates the profile **only** if an open invitation for that e-mail exists.<br>Without an invitation a user has no profile and therefore no access. |
+| MFA | **TOTP required for `admin` and `super_admin`** (Supabase MFA). RLS on payroll, applications and audit additionally requires `aal2` in the JWT. Staff: optional. |
+| Roles | enum `app_role = super_admin \| admin \| staff`. This is the same set as `domain.ts`. |
+| Permissions | Table `role_permissions(role, permission)`, seeded from `src/features/dashboard/permissions.ts` (same 24 keys). SQL helper `private.has_permission('payroll.view')` and the TS function `can()` read the same source. |
+| Salon policy toggles | `booking_settings.staff_may_decide_own` / `staff_may_cancel_own` (exist in Einstellungen) are combined with the permission inside the RPCs. |
+| Role changes | Only `super_admin`, enforced by trigger `prevent_role_escalation` + column grants (the `role` column is not updatable by `authenticated`). The last active super_admin cannot be demoted or deactivated. |
+| Deactivation | `profiles.is_active = false` + reason → every helper returns no rights immediately. In the same Server Action, an Auth ban (`ban_duration`) and session revocation. Data is kept (matches "Deaktivieren, Daten bleiben"). |
+| Session refresh | `src/proxy.ts` gets the `@supabase/ssr` refresh step **in addition to** the demo gate; the demo branch logic stays byte-for-byte. `/admin/*` and `/staff/*` redirect to the login page when signed out. |
+| New routes (needed, design-consistent) | `/anmelden` (login), `/anmelden/passwort` (set or reset password), `/auth/confirm` (invite and reset callback, route handler). Built in the existing dashboard style. Existing routes are unchanged. |
+| Preview gate | `preview-gate.ts` is removed only after auth protects all dashboard routes (last step). |
+
+Identity tables:
+
+| Table | Columns | Notes |
+| --- | --- | --- |
+| `profiles` | `id` (= `auth.users.id`, FK cascade), `role app_role`, `employee_id` (FK unique), `is_active`, `deactivated_at`, `deactivated_reason`, `deactivated_by`, timestamps | One row per login. **Inserted only by the invitation trigger**, never by a client or the secret key. No profile, or `is_active = false`, means no access. |
+| `account_invitations` | `id`, `email`, `role`, `employee_id`, `invited_by`, `expires_at` (≤ 14 days), `accepted_at`, `accepted_user_id`, `revoked_at` | Staff invitations need `employees.manage`. Admin invitations need super_admin. One open invitation per e-mail. |
+| `profile_permission_overrides` | PK (`profile_id`, `permission`), `effect` (grant/revoke), `reason`, `created_by` | **Configurable employee permissions.** Managed by super_admin. Rules:<br>- Super-admin-only rights can never be granted.<br>- Nobody can change their own rights.<br>- Sensitive grants are active only with MFA. |
+| `role_permissions` | PK (`role`, `permission text`) | Read by all signed-in users. Write: super_admin only (`roles.manage`). |
+
+Helper functions (in `private`, `security definer`, `stable`, `set search_path = ''`). Policies
+call them as `(select private.fn())` so Postgres evaluates them once per statement:
+
+```sql
+private.current_profile()      -- profiles row of auth.uid() if is_active, else null
+private.current_role()         -- app_role or null
+private.current_employee_id()  -- employees.id linked to auth.uid() or null
+private.has_permission(text)   -- role_permissions lookup for the current role
+private.is_admin()             -- role in (admin, super_admin) and active
+private.is_super_admin()
+private.mfa_ok()               -- (auth.jwt()->>'aal') = 'aal2'
+```
+
+---
+
+## 3. Data model — tables and relationships
+
+### 3.1 Overview
+
+```
+auth.users 1─1 profiles ─1─1 employees ─1─1 employee_public_profiles   (website /team)
+                                │
+         ┌──────────────┬───────┼───────────────┬─────────────────┬───────────────┐
+  work_schedules   leave_requests   time_clock_events   payroll_profiles   employee_services ─ services ─ service_prices
+  └ schedule_days  leave_entitlements attendance_corrections payroll_adjustments
+  schedule_overrides                 attendance_correction_requests   (payroll_periods / payroll_snapshots)
+
+customers 1─n appointments n─1 services          callback_requests ─0..1→ appointments
+    └ customer_notes  └ appointment_events          └ callback_request_events / _notes
+job_applications └ job_application_notes   (CV → private bucket `applications`)
+notifications → profiles      email_outbox (private)      audit.log (audit)
+singletons: business_settings · booking_settings · site_settings · attendance_settings
+            opening_hours · opening_exceptions · walk_in_rules
+```
+
+### 3.2 Enums
+
+```sql
+app_role            super_admin | admin | staff
+audience            herren | damen | kinder
+hair_length         kurz | mittel | lang
+appointment_status  pending | confirmed | rejected | cancelled | completed | no_show
+appointment_source  online | telefon | walk_in | rueckruf
+callback_status     neu | in_bearbeitung | rueckruf_erfolgt | termin_vereinbart | nicht_erreicht | abgelehnt
+application_status  neu | in_pruefung | gespraech | angenommen | abgelehnt
+leave_type          urlaub | krank | sonstiges
+leave_status        beantragt | genehmigt | abgelehnt | storniert
+clock_event_kind    clock_in | break_start | break_end | clock_out
+request_status      open | accepted | declined
+pay_type            stundenlohn | festgehalt
+adjustment_kind     bonus | abzug | korrektur
+adjustment_status   vorgeschlagen | freigegeben | abgelehnt
+period_status       offen | abgeschlossen
+notification_kind   termin | anfrage | bewerbung | zeit | urlaub | system
+booking_mode        REQUEST_ONLY | ONLINE_ONLY | BOTH | DISABLED
+approval_mode       auto | manual | hybrid
+consent_source      callback_form | online_booking | telefon | vor_ort
+```
+
+Values are identical to the existing TypeScript unions. Note: the old DATABASE.md had
+`accepted`, but the code uses `confirmed`. **`confirmed` wins.**
+
+### 3.3 Employees & schedules
+
+| Table | Key columns | Rules |
+| --- | --- | --- |
+| `employees` | `id`, `first_name`, `last_name`, `email` (work contact / invite address), `phone`, `position`, `employment_type`, `employment_start`, `employment_end`, `audiences audience[]`, `contract_hours_week numeric(4,1)`, `is_active` | HR record. It can exist before the person has a login (`profiles.employee_id` links later). Staff read **only their own row**. Admins read and write all. |
+| `employee_public_profiles` | `employee_id` PK, `slug` unique, `display_name`, `role_label`, `bio`, `photo_media_id`, `specializations text[]`, `sort_order`, `is_visible`, `is_bookable`, `portrait_consent_at` | Website team data (`content/schema.ts` → `employee`). **anon reads only `is_visible`.** Kept separate so public RLS never touches HR columns. |
+| `employee_services` | PK (`employee_id`, `service_id`), `duration_override_min`, `price_override_cents` | Who may perform which service (`serviceIds` / `employeeIds`). |
+| `employee_notes` | `id`, `employee_id`, `text`, `created_by`, `created_at` | Admin notes on the profile. Append-only, admin only. |
+| `work_schedules` | `id`, `employee_id`, `valid_from date`, `valid_to date null` | **Versioned** weekly plan. Changing a shift never rewrites past target hours used by payroll. Exclusion constraint: no overlapping validity per employee. |
+| `work_schedule_days` | PK (`schedule_id`, `weekday 1–7`), `starts time`, `ends time`, `break_min` | Missing weekday means a day off (`schedule[weekday] = null`). |
+| `schedule_overrides` | `id`, `employee_id`, `date`, `starts`, `ends`, `break_min`, `is_day_off`, `reason` | Exceptions in the two-week shift plan. |
+| `leave_requests` | `id`, `employee_id`, `type`, `starts_on`, `ends_on`, `days numeric(4,1)` (computed **by the server**: working days excluding Sunday, Monday, closed days and `opening_exceptions`), `status`, `note`, `decided_by`, `decided_at`, `decision_reason` | Staff insert own (`beantragt`) and may withdraw while open. The decision goes through RPC `decide_leave()`. **`krank` stores no diagnosis or medical certificate** (Art. 9 DSGVO); the note field is hidden for `krank`. |
+| `leave_entitlements` | PK (`employee_id`, `year`), `days_total`, `days_carried_over` | Vacation balance (`vacationDaysYear` + carry-over). |
+
+### 3.4 Catalogue (services & prices)
+
+| Table | Key columns | Rules |
+| --- | --- | --- |
+| `services` | `id` (kebab slug, matches current ids), `name`, `description`, `source` (flyer/salon), `buffer_before_min`, `buffer_after_min`, `sort_order`, `is_visible` | anon reads visible rows. Admin writes (`website.manage`). |
+| `service_prices` | PK (`service_id`, `audience`), `is_available`, `price_cents` (null = auf Anfrage), `price_is_from`, `duration_min` (5–480, null = offen), `price_kurz_cents` / `price_mittel_cents` / `price_lang_cents`, `updated_by` | Exactly three rows per service (trigger). Check constraint: if any length price is set, `price_cents` = the lowest of them. This mirrors `audiencePrice` + Phase 5A.3. |
+
+Audience pages, texts, gallery, navigation and media are **CMS tables** (DATABASE.md §6). They
+come in the CMS migration step (§9, step 11) so that the website editing in `/admin/website`
+stays one coherent piece of work.
+
+### 3.5 Customers
+
+| Table | Key columns | Rules |
+| --- | --- | --- |
+| `customers` | `id`, `full_name`, `phone_e164`, `phone_display`, `email` (lower-case), `audience`, `consent_at`, `consent_source`, `last_visit_at`, `anonymized_at`, timestamps | Admins (`customers.view`) read and write. **Staff read only name and phone of customers who have an appointment with them**, through the appointment row snapshot, never the customer table. Duplicate detection by `phone_e164` (index, not unique: families share numbers). |
+| `customer_notes` | `id`, `customer_id`, `text`, `created_by`, `created_at` | `customers.notes` permission. Append-only. UI hint: no health data. |
+
+### 3.6 Booking & scheduling
+
+| Table | Key columns | Rules |
+| --- | --- | --- |
+| `appointments` | `id`, `customer_id` (null for anonymous walk-in), snapshots `customer_name`, `customer_phone`, `service_name`, `audience`, `hair_length`, `service_id`, `employee_id` (null while unassigned), `starts_at`, `ends_at`, `duration_min`, `price_cents`, `price_is_from`, `buffer_before_min`, `buffer_after_min`, generated `blocked tstzrange`, `status`, `source`, `callback_request_id`, `customer_note`, `internal_note`, `cancel_reason`, `cancelled_by`, `rescheduled_from`, `created_by`, timestamps | **No direct INSERT/UPDATE by clients.** Changes go only through RPCs (§3.6.1). |
+| `appointment_events` | `id`, `appointment_id`, `from_status`, `to_status`, `action`, `actor_id`, `note`, `created_at` | Written by trigger. Append-only. Feeds the "Verlauf" dialog. |
+| `waitlist_entries` | as DATABASE.md §2 | **Optional, later**: only if "Warteliste aktivieren" is used. Created disabled. |
+
+Constraints:
+
+```sql
+create extension if not exists btree_gist;
+alter table appointments add constraint appointments_no_overlap
+  exclude using gist (employee_id with =, blocked with &&)
+  where (status in ('pending','confirmed') and employee_id is not null);
+check (status <> 'confirmed' or employee_id is not null)               -- "Bestätigen erfordert Mitarbeiter"
+check (status not in ('rejected','cancelled') or length(trim(cancel_reason)) >= 3)
+check (ends_at > starts_at)
+```
+
+A race between two requests for the same slot ends in error `23P01`. The Server Action maps it
+to a German message.
+
+#### 3.6.1 RPCs
+
+| Function | Who | What it enforces |
+| --- | --- | --- |
+| `create_appointment(...)` | admin (`appointments.manage`) | opening hours, `opening_exceptions`, walk-in rule (`telefon` blocked on walk-in days; `walk_in` only for today), employee shift and leave, service eligibility, overlap |
+| `set_appointment_status(id, to, reason)` | assigned staff (if policy allows) / admin | transition table from DATABASE.md §5 (`accepted` → `confirmed`), `completed`/`no_show` only after `starts_at` |
+| `assign_appointment(id, employee_id)` | admin | availability + overlap |
+| `reschedule_appointment(id, starts_at, employee_id?)` | admin | atomic, links `rescheduled_from` |
+| `convert_callback_to_appointment(callback_id, …)` | admin (`callbacks.manage`) | calls `create_appointment`, sets callback `termin_vereinbart` + `appointment_id` |
+| `get_available_slots(service, audience, employee?, date)` | server (later, online booking) | only when `booking_mode` ∈ ONLINE_ONLY/BOTH; prepared, not activated |
+
+### 3.7 Public forms
+
+| Table | Key columns | Rules |
+| --- | --- | --- |
+| `callback_requests` | as DATABASE.md §7 + `customer_id` (set when converted), `closed_at`, `delete_after` | Insert **only** via `submit_callback_request()` (§10.3). Admin (`callbacks.manage`) reads and updates status through an RPC. |
+| `callback_request_events`, `callback_request_notes` | as DATABASE.md §7 | Append-only. |
+| `job_applications` | as DATABASE.md §7 + `decided_at`, `delete_after`, `keep_on_file_consent_at` | Insert only via `submit_job_application()`. Read requires `applications.manage` **and MFA**. Staff never. |
+| `job_application_notes` | as DATABASE.md §7 | Confidential, admin only. |
+| `private.form_rate_limits` | `bucket`, `key_hash` (SHA-256 of IP or phone + daily salt), `window_start`, `count` | 5 per hour per IP hash and per phone. Rows are deleted after 24 h. |
+
+Storage: bucket **`applications`**:
+- private, PDF only, max 5 MB;
+- path `{application_id}/cv.pdf`;
+- no storage policies for anon or authenticated;
+- uploaded and read only server-side;
+- admins get 60-second signed URLs;
+- every access is written to `audit.access_log`.
+
+### 3.8 Attendance (Zeiterfassung)
+
+The current domain has "original (immutable) + corrections". In the database the original is a
+log of **clock events stamped by the server**:
+
+| Table | Key columns | Rules |
+| --- | --- | --- |
+| `time_clock_events` | `id`, `employee_id`, `kind`, `occurred_at` (**always `now()`** — set by RPC, client value ignored), `work_date` (Berlin date), `created_at` | Insert **only** via RPC `clock(kind)`. The RPC checks the state machine (Arbeitsbeginn → Pause → Pausenende → Feierabend) and allows the caller's own employee only. **No UPDATE/DELETE for anyone.** |
+| `attendance_corrections` | `id`, `employee_id`, `work_date`, `before jsonb`, `after jsonb` (`clockIn`, `clockOut`, `breakMin`), `reason` (≥ 5 chars), `corrected_by`, `corrected_at`, `request_id` | `attendance.correct`. Append-only. "Fehlenden Eintrag hinzufügen" = correction with `before = null`. Latest correction is the effective value (`calc.ts → effective`). |
+| `attendance_correction_requests` | `id`, `employee_id`, `work_date`, `message`, `status`, `decided_by`, `decided_at`, `decision_note` | Staff insert own. Admin decides. No self-editing. |
+| view `attendance_days` | `employee_id`, `work_date`, `original`, `effective`, `worked_min`, flags | `security_invoker = true`, so caller RLS applies. Returns exactly the `AttendanceRecord` shape. |
+| `attendance_settings` (singleton) | `break_after_6h_min` (30), `break_after_9h_min` (45), `late_tolerance_min` (5), `missing_clockout_reminder` (20:00) | From Einstellungen → Öffnungszeiten & Pausenregeln. |
+
+**No offline clocking.** The RPC requires a live authenticated call, as already specified in
+DASHBOARDS.md §6.
+
+### 3.9 Payroll preparation & deductions
+
+The figures are preparation only (gross preview). **Taxes and social security are not
+calculated.** That remains with the tax advisor or payroll software, as the UI already states.
+
+| Table | Key columns | Rules |
+| --- | --- | --- |
+| `payroll_profiles` | `id`, `employee_id`, `valid_from`, `valid_to`, `pay_type`, `hourly_rate_cents`, `monthly_salary_cents`, `overtime_factor numeric(3,2)` | **Versioned**: a raise never changes closed months. Check: hourly ⇒ rate set, salary null (and vice versa). Exclusion: no overlapping validity. Read: `payroll.view` + MFA, or the employee's own rows (`payroll.view_own`). |
+| `payroll_periods` | `month date` PK (first day), `status` (offen/abgeschlossen), `closed_by`, `closed_at` | Closing a month freezes adjustments and attendance corrections for that month. Reopening requires super_admin, with a reason, and is logged. |
+| `payroll_adjustments` | `id`, `employee_id`, `month`, `kind`, `amount_cents` (sign check: `abzug` < 0, `bonus` > 0), `reason` (≥ 5), `status`, `proposed_by`, `reviewed_by`, `reviewed_at`, `review_note` | **Deductions** = `abzug` (e.g. advance payment, damage agreement). Proposal and approval via RPC. **Four-eyes rule** `reviewed_by <> proposed_by`, switchable (see decision D4). |
+| `payroll_snapshots` | PK (`month`, `employee_id`), `data jsonb` (target, actual, overtime, base, adjustments, gross preview), `created_at` | Written when a month is closed. This is the immutable basis for CSV and print. |
+| `commission_rules` | `employee_id` PK, `enabled` (false), `percent` 0–50, `updated_by` | Super admin only. Preview only, never feeds payroll automatically. |
+
+### 3.10 Notifications & internal messages
+
+| Table | Key columns | Rules |
+| --- | --- | --- |
+| `notifications` | `id`, `recipient_id` → profiles, `kind`, `title`, `body`, `link_path`, `entity_table`, `entity_id`, `read_at`, `created_at` | Created **only by triggers or RPCs** on events: new callback, new application, pending appointment, correction request, leave request, missing clock-out. Recipient reads and marks read (column grant on `read_at` only). In the Realtime publication with RLS `recipient_id = auth.uid()`. Feeds `NotificationCenter` (same `kind` values). |
+| `notification_preferences` | PK (`profile_id`, `event`), `in_app`, `email` | Toggles from Einstellungen → Benachrichtigungen. |
+| `private.email_outbox` | `id`, `to_email`, `template`, `payload jsonb`, `status`, `attempts`, `last_error`, `send_after`, `sent_at` | Processed by `/api/cron/email` (secret key + `CRON_SECRET`) via Resend once it is set up. Payload holds **no form contents or CVs**, only name, date and an admin link. |
+| messaging | see §11.5 | **Required (D5).** Admin ↔ staff messages + announcements. |
+
+### 3.11 Salon settings (singletons)
+
+Singleton pattern: `id boolean primary key default true check (id)`.
+
+| Table | Content (from content layer and Einstellungen) |
+| --- | --- |
+| `business_settings` | name, short name, tagline, description, address, `phone_e164`/`phone_display`, public e-mail, social links, legal (`owner_name`, `vat_id`, `chamber`, `registration_number`), walk-in texts (title, text, booking notice) |
+| `booking_settings` | `mode booking_mode` (REQUEST_ONLY), `approval_mode`, `min_lead_hours` (2), `max_advance_days` (60), `cancel_cutoff_hours` (24), `slot_interval_min`, `staff_may_decide_own`, `staff_may_cancel_own`, `waitlist_enabled`, `cancellation_policy` |
+| `site_settings` | feature visibility (team, careers, application form), `notification_email`, application options (positions, employment, experience), `cv_max_mb`, `application_retention_months` (6), footer texts |
+| `opening_hours` | `weekday` PK, `opens`, `closes` (null = closed). Seed: Di–Fr 09–19, Sa 09–18 |
+| `opening_exceptions` | `date` PK, `label`, `opens`, `closes` (null = closed): holidays |
+| `walk_in_rules` | PK (`audience`, `weekday`) + `business_settings.walk_in_enabled`. Seed: herren × Fr, Sa |
+| `attendance_settings` | see §3.8 |
+
+Read access:
+- anon reads the public parts: business, hours, exceptions, walk-in rules, booking mode,
+  feature flags.
+- `notification_email` and application retention are readable only by admins.
+  This is done with column grants.
+
+Write access: `settings.manage`. `booking_settings.mode` ≠ REQUEST_ONLY/DISABLED is rejected
+until online booking is released (check in RPC).
+
+### 3.12 Audit logs
+
+| Object | Content |
+| --- | --- |
+| `audit.log` | `id bigint identity`, `occurred_at`, `actor_id`, `actor_role`, `action` (insert/update/delete/rpc name), `table_name`, `record_id`, `changed_fields text[]`, `old jsonb`, `new jsonb`, `reason` |
+| `audit.access_log` | read events on sensitive data: CV opened, customer data exported, payroll CSV exported |
+| trigger `audit.capture()` | `security definer`, attached to every table that has admin writes: employees, profiles, role_permissions, services, service_prices, settings, appointments, customers, attendance_corrections, leave decisions, payroll_*, commission_rules, applications |
+| Read | RPC `admin_audit_feed(filters)` → requires `is_admin()` + MFA. **No client role can write, update or delete.** Personal fields in `old`/`new` are reduced to field names for customers and applicants (data minimisation). |
+
+### 3.13 CMS (later step, already designed)
+
+The tables are those in DATABASE.md §6, with no change in this proposal:
+
+- `site_pages`, `page_sections`, `page_revisions`
+- `media_assets` (bucket `media`, public read)
+- `gallery_images`, `navigation_items`
+- audience pages
+
+They power `/admin/website` editing and replace `src/content/data/*` through
+`src/content/repository.ts`.
+
+---
+
+## 4. Permission matrix (enforced by RLS + RPC)
+
+S = select, I = insert, U = update, D = delete; "own" = row belongs to
+`current_employee_id()` / `auth.uid()`.
+
+| Table | anon | staff | admin | super_admin |
+| --- | --- | --- | --- | --- |
+| services, service_prices, employee_public_profiles (visible), opening_*, walk_in_rules, public settings columns | S | S | S I U D | S I U D |
+| profiles | – | S own | S all; U is_active (not role) | S U all incl. role |
+| role_permissions | – | S | S | S I U D |
+| employees | – | S own | S I U | S I U |
+| employee_notes | – | – | S I | S I |
+| work_schedules / days / overrides | – | S own | S I U D | S I U D |
+| leave_requests | – | S own, I own, withdraw own open | S, decide via RPC | same |
+| leave_entitlements | – | S own | S I U | S I U |
+| customers | – | – | S I U (anonymise via RPC) | same |
+| customer_notes | – | – | S I (`customers.notes`) | S I |
+| appointments | – | S assigned; status via RPC (policy) | S; all writes via RPC | same |
+| appointment_events | – | S assigned | S | S |
+| callback_requests + events/notes | – (submit via server RPC) | – | S, U via RPC, I notes | same |
+| job_applications + notes | – (submit via server RPC) | – | S U, MFA | S U, MFA |
+| time_clock_events | – | S own; I via `clock()` | S | S |
+| attendance_corrections | – | S own | S I | S I |
+| attendance_correction_requests | – | S I own | S U (decide) | same |
+| payroll_profiles | – | S own | S I U, MFA | same |
+| payroll_adjustments | – | S own (freigegeben) | S, propose/review via RPC, MFA | same |
+| payroll_periods / snapshots | – | S own snapshot | S, close via RPC, MFA | + reopen |
+| commission_rules | – | – | – | S I U |
+| notifications | – | S own, U `read_at` own | same | same |
+| notification_preferences | – | S U own | S U own | same |
+| audit.* | – | – | via RPC, MFA | via RPC, MFA |
+
+Example policies:
+
+```sql
+alter table public.leave_requests enable row level security;
+
+create policy leave_select on public.leave_requests for select to authenticated
+  using ( employee_id = (select private.current_employee_id())
+          or (select private.has_permission('leave.manage')) );
+
+create policy leave_insert_own on public.leave_requests for insert to authenticated
+  with check ( employee_id = (select private.current_employee_id())
+               and status = 'beantragt' and decided_by is null );
+
+create policy payroll_profiles_select on public.payroll_profiles for select to authenticated
+  using ( employee_id = (select private.current_employee_id())
+          or ((select private.has_permission('payroll.view')) and (select private.mfa_ok())) );
+```
+
+Every policy names its role (`to authenticated` / `to anon`). There are no `using (true)`
+policies on non-public data. Every table gets `enable row level security` in the same
+migration that creates it. Indexes cover every column used in policies (`employee_id`,
+`recipient_id`, …).
+
+---
+
+## 5. Explicit API grants
+
+Supabase exposes `public` through the Data API. Nothing is reachable without an explicit grant:
+
+```sql
+-- baseline (first migration)
+revoke all on all tables    in schema public from anon, authenticated;
+revoke all on all functions in schema public from public, anon, authenticated;
+alter default privileges for role postgres in schema public revoke all on tables    from anon, authenticated;
+alter default privileges for role postgres in schema public revoke all on functions from public, anon, authenticated;
+alter default privileges for role postgres in schema public revoke all on sequences from anon, authenticated;
+revoke all on schema private, audit from anon, authenticated, public;
+
+-- then per table, only what §4 needs, e.g.
+grant select on public.services, public.service_prices, public.opening_hours,
+                public.opening_exceptions, public.walk_in_rules to anon, authenticated;
+grant select (employee_id, slug, display_name, role_label, bio, photo_media_id,
+              specializations, sort_order, is_bookable) on public.employee_public_profiles to anon;
+grant select, insert on public.leave_requests to authenticated;            -- RLS narrows
+grant update (status) on public.leave_requests to authenticated;            -- withdraw only (policy)
+grant select, update (read_at) on public.notifications to authenticated;
+grant select on public.profiles to authenticated;                           -- no column update of role
+grant execute on function public.clock(clock_event_kind) to authenticated;
+grant execute on function public.submit_callback_request(jsonb) to service_role;  -- not anon
+```
+
+- **Column grants** protect fields that RLS cannot (roles, `notification_email`, prices'
+  `updated_by`).
+- `service_role` (secret key) is used only for the cases listed in §1.3.
+- A test step lists `information_schema.role_table_grants` for `anon` and `authenticated`. The
+  migration fails CI if anything outside the allow-list appears.
+
+---
+
+## 6. GDPR (DSGVO) & data retention
+
+| Data | Legal basis | Retention (proposal, needs legal confirmation where marked) | Mechanism |
+| --- | --- | --- | --- |
+| Callback requests not converted | Art. 6 (1) b (pre-contract) | 6 months after closure ⚖ | `delete_after`; nightly `pg_cron` delete |
+| Job applications + CV | § 26 BDSG / Art. 88 | 6 months after rejection (AGG) ⚖; longer only with `keep_on_file_consent_at` | nightly job deletes row + storage object |
+| Customers | Art. 6 (1) b/f | anonymise 3 years after last visit ⚖ | `anonymize_customer()`: name → "Gelöschter Kunde", phone/email null, notes deleted; appointments keep price/service for accounting |
+| Appointments | HGB § 257 / AO § 147 (where they back invoices) | 10 years for records that back invoices, otherwise 3 years ⚖. Only the customer link is anonymised early | nightly job |
+| Attendance events + corrections | § 16 (2) ArbZG, MiLoG § 17 | at least 2 years, proposal 3 years after year-end ⚖ | nightly job, never before the period is closed |
+| Payroll profiles, adjustments, snapshots | AO § 147 / HGB § 257 | 8 years for vouchers or 10 years for wage accounts, from year-end ⚖ (tax advisor confirms) | nightly job |
+| Leave requests (incl. sick days) | § 26 BDSG | 3 years after year-end ⚖; sick entries contain no diagnosis | nightly job |
+| Notifications | Art. 6 (1) f | 90 days | nightly job |
+| E-mail outbox | Art. 6 (1) f | 30 days after sending (payload deleted after sending) | nightly job |
+| Rate-limit rows | Art. 6 (1) f | 24 h (hashed, daily-rotating salt; no plain IP stored) | hourly job |
+| Audit log | Art. 6 (1) c/f | 3 years ⚖ | nightly job |
+| Former employees (account) | – | login deleted at exit; HR data per rows above | offboarding Server Action |
+
+Data-subject rights:
+- **Art. 15/20 export:** RPC `export_customer(id)` / `export_employee(id)` → JSON download.
+  Logged in `audit.access_log`.
+- **Art. 17 erasure:** `anonymize_customer()`. Applicants: hard delete. Employees: deletion
+  respects the statutory periods above. The admin sees which data must still be kept and why.
+- **Art. 16 rectification:** normal admin edit (audited).
+
+**D7 applies to this whole table:**
+- Every period is a configurable row in `retention_policies` (§11.7), not a constant.
+- **No irreversible automatic deletion runs until the rules are approved** (legal + accounting
+  review). Until then the nightly job only reports what *would* be deleted.
+
+Hosting and contracts:
+- Supabase in Ireland (EU, D9).
+- Sign the DPA/AVV for each provider:
+  - Supabase;
+  - Vercel (functions in `fra1`);
+  - Resend (EU region).
+- Update /datenschutz before go-live (already in HANDOVER_CHECKLIST D).
+
+Minimisation:
+- No IP addresses stored, only salted hashes.
+- No medical data.
+- No CV attachments in e-mails.
+- Notification e-mails carry no form contents.
+- Phone numbers normalised to E.164 for duplicate detection.
+
+---
+
+## 7. Data access in the app (no UI change)
+
+- `src/lib/supabase/database.types.ts` is generated by `supabase gen types typescript`. The
+  three client factories become typed.
+- `src/features/dashboard/repository.ts`: same exported functions, bodies query Supabase.
+  `DEMO_STAFF_ID` is replaced by the session's `employee_id`. The Zod parse stays as a runtime
+  guard.
+- `src/content/repository.ts`: same, with `unstable_cache` / `revalidateTag('content:<entity>')`
+  per DATABASE.md §6. The site stays statically fast.
+- New `src/features/auth/` contains:
+  - `getSession()`;
+  - `requireRole()`;
+  - `requirePermission()`, which uses the existing `can()`;
+  - a `requireMfa()` guard.
+- Server Actions per board (appointments, callbacks, attendance, leave, payroll, settings,
+  services, website). Each one follows the same steps: Zod parse → permission → RPC or table
+  write → revalidate.
+- **Demo data** (`mock/data.ts`) stays for the protected client demo and local preview. It is
+  never seeded into production.
+
+---
+
+## 8. Seeding
+
+The seed comes from the existing content files only (real salon data):
+
+- business data, opening hours, walk-in rule;
+- services + prices (official list Dec 2026);
+- booking settings (REQUEST_ONLY);
+- role_permissions;
+- attendance break rules.
+
+**No fictional employees, customers or pay** are seeded into production. The first super_admin
+is created by invitation of the owner's e-mail (still needed from the owner, HANDOVER A).
+
+---
+
+## 9. Migration & implementation plan
+
+Tooling:
+- Supabase CLI, migrations in `supabase/migrations/<timestamp>_<name>.sql`.
+- Reviewed in git, applied with `supabase db push`.
+- RLS tests with pgTAP in `supabase/tests/` (`supabase test db`).
+- Each step ends with `npm run check` + RLS tests and is committed separately.
+
+| Step | Migration / work | Visible effect |
+| --- | --- | --- |
+| 1 | `0001_foundation`: extensions (`btree_gist`, `pg_cron`), schemas `private`/`audit`, enums, grant baseline, helper functions, `updated_at` + audit trigger functions | none |
+| 2 | `0002_settings`: settings singletons, opening hours/exceptions, walk-in rules + seed | none |
+| 3 | `0003_catalogue`: services, service_prices + seed from `catalogue.ts` | none |
+| 4 | `0004_identity`: profiles, role_permissions, employees, public profiles, employee_services, employee_notes. **Auth wiring:** proxy session refresh, `/anmelden`, `/auth/confirm`, invite flow, MFA for admins | login works; dashboards still on demo data |
+| 5 | `0005_schedules_leave` | Dienstplan + Urlaub real |
+| 6 | `0006_customers_appointments`: customers, notes, appointments, events, exclusion constraint, RPCs | Termine + Kunden real |
+| 7 | `0007_forms`: callbacks, applications, rate limits, storage bucket, submit RPCs + Server Actions (Turnstile, honeypot) | public forms really send |
+| 8 | `0008_attendance`: clock events, corrections, requests, view | Zeiterfassung real |
+| 9 | `0009_payroll`: profiles, periods, adjustments, snapshots, commission | Lohnvorbereitung real |
+| 10 | `0010_notifications_messaging`: notifications + triggers, preferences, outbox, **messages + announcements (§11.5)**, Realtime publication, cron routes | bell, inbox, announcements, e-mails (after Resend) |
+| 11 | `0011_cms`: DATABASE.md §6 tables + seed from `src/content/data` | `/admin/website` editable |
+| 12 | `0012_retention`: GDPR functions + `pg_cron` schedules; remove preview gate; grant allow-list test; security advisor clean | production-ready |
+
+Rollback: every migration has a tested `down` script kept in `supabase/rollback/` (not applied
+automatically). Production is backed up before each push (daily backups + PITR, if the plan
+allows).
+
+**Before any SQL runs:** each step is shown as a diff for your approval, as with all previous
+phases.
+
+---
+
+## 10. Approved decisions (2026-12-04)
+
+| # | Decision | Consequence in this architecture |
+| --- | --- | --- |
+| D1 | No customer accounts. Requests without registration | Roles stay `super_admin/admin/staff`. Customers are CRM records. The callback form remains the anonymous entry point |
+| D2 | Existing project = **production**. Development on a **local** Supabase stack; hosted staging later. **No test data in production, ever** | §12. Test fixtures exist only inside rolled-back test transactions and local `seed.sql`. `.env.local` switches to the local stack |
+| D3 | Server-side validated endpoints, rate limit, CAPTCHA | Server Action → Turnstile → rate limit → Zod → `service_role`-only RPC (§1.3 b) |
+| D4 | Configurable approval workflows; two-person approval when possible; audited single-admin alternative; deductions compliant with German law | §11.3 |
+| D5 | Internal messaging **required**: admin → staff, staff → admin, announcements | §11.5 |
+| D6 | MFA mandatory for administrators + secure account recovery | Admin rights are **inactive without `aal2`** (database level, tested). Recovery in §11.4 |
+| D7 | Retention configurable, subject to legal/accounting review. **No irreversible automatic deletion before approval.** Legal holds | §11.7 |
+| D8 | Cloudflare Turnstile | Form Server Actions (Step 7) |
+| D9 | Project stays in **Ireland (EU)** | DPA with Supabase; Vercel functions `dub1` (Dublin) to sit next to the database; /datenschutz names Ireland |
+
+---
+
+## 11. Additional requirements
+
+### 11.1 Multi-location without extra complexity
+- Table `locations` (Step 1) with one default row ("hauptsalon"). Each location has its own
+  `timezone`.
+- **Location-scoped** tables get `location_id not null default private.default_location_id()`:
+  opening hours, exceptions, holidays, walk-in rules, booking settings, schedules, appointments,
+  callback requests, clock events.
+  - Today the app never passes a location; the default fills it.
+  - A second salon later is a data change, not a migration of every table.
+- **Organisation-wide** tables (no location): permissions, payroll, customers (shared CRM),
+  messages.
+- Employees have `home_location_id`. Working at several locations later means one join table
+  `employee_locations`.
+- The UI shows no location selector until a second location exists.
+
+### 11.2 Absences, holidays, opening exceptions, overtime
+- **Absences:** `leave_requests.type` = `urlaub | krank | sonstiges` plus later additions such as
+  `fortbildung`, `elternzeit`, `unbezahlt` (enum values can be added).
+  - Sick leave stores dates and the `certificate_received` flag only. **No diagnosis, no
+    upload.** Since 2023 the eAU is retrieved electronically by the payroll office.
+  - Sick days are visible only to `leave.manage`. Colleagues see "abwesend", never the reason.
+- **Vacation balance:** `leave_entitlements` per year (entitlement, carry-over, expiry date of
+  carry-over). Booked days come from approved requests.
+- **Public holidays:** `public_holidays(location_id, date, name, source)`. Seeded per year for
+  **Hessen** (Wiesbaden), editable. They count as closed days for bookings and are excluded when
+  vacation days are calculated.
+- **Exceptional opening hours:** `opening_exceptions(location_id, date, opens, closes, label)`.
+  Null means closed.
+- **Overtime:** ledger `overtime_entries(employee_id, month, minutes, kind, reason, approved_by)`.
+  - `kind`: `aufbau` (accrued at month close: actual − target, from `attendance_days` and the
+    versioned schedule), `auszahlung` (paid out via payroll), `freizeitausgleich` (time off),
+    `korrektur`.
+  - The balance is the sum of entries. Payout and corrections go through the approval workflow
+    (§11.3).
+  - The contractual rules (cap, expiry, Freizeitausgleich vs. payout) are per-employee settings,
+    because they depend on the employment contract.
+
+### 11.3 Approval workflows (D4) and payroll deductions
+- `approval_policies(action pk, mode, updated_by)`.
+  - Actions: `payroll_adjustment`, `payroll_period_close`, `payroll_period_reopen`,
+    `overtime_payout`, `attendance_correction`, `leave_decision`.
+  - Modes:
+    - `single`: one authorised person;
+    - `two_person`: approver ≠ proposer, always;
+    - `two_person_when_possible`: the default for payroll actions.
+- **Two-person rule:** enforced in the RPC (`reviewed_by <> proposed_by`) when at least one
+  *other* active user exists with the permission **and** MFA enrolled.
+- **Single-administrator alternative** (explicit, audited):
+  1. The super admin records a `single_admin_authorization` (action, written statement, validity
+     ≤ 12 months, MFA session). It is visible in Einstellungen and expires automatically.
+  2. While it is valid and no second approver exists, a self-approval requires a reason and a
+     confirmation. It is stored with `self_approved = true`.
+  3. It appears in the audit log and in a monthly "Selbstfreigaben" report for the tax advisor.
+  4. As soon as a second admin exists, the authorization no longer applies.
+- **Deductions and German employment law.** The system **prepares**; it does not decide legality
+  or compute net pay.
+  - Every `abzug` requires a `legal_basis`:
+    - `vorschuss` (advance);
+    - `arbeitgeberdarlehen` (written loan agreement);
+    - `schadensersatz_vereinbarung` (written acknowledgement or agreement);
+    - `sachbezug` (benefit in kind);
+    - `sonstige_vereinbarung`.
+    It also requires an `agreement_reference`.
+  - Not representable, by design:
+    - deductions for cash shortfalls without a Mankoabrede;
+    - deductions as a penalty;
+    - any reduction below the minimum wage (MiLoG §§ 1, 3).
+  - Offsetting against net pay is limited to the attachable part (§ 394 BGB, §§ 850 ff. ZPO).
+    The system cannot compute net pay, so each deduction is flagged "Prüfung durch
+    Lohnbuchhaltung erforderlich". The export carries it as information, not as a final
+    amount.
+  - Garnishments (Pfändungen) are out of scope: payroll software only.
+  - Wage statement (§ 108 GewO): issued by the payroll software. Our export is the input for it.
+
+### 11.4 MFA and account recovery (D6)
+- Admin and super_admin must enrol TOTP. Enrolment of a **second factor** (backup device) is
+  prompted at setup.
+- **Database enforcement:** `private.is_admin()` and `private.has_permission()` return false for
+  admins without `aal2`. A stolen password alone yields no admin data.
+- Staff: password plus optional TOTP. Reset by e-mail link (`/anmelden/passwort`).
+- **Lost MFA device (admin):**
+  1. Another super_admin verifies the person's identity in person or by phone.
+  2. In their own MFA session, they trigger "MFA zurücksetzen". The Server Action checks
+     permission first, then deletes the factor via the Auth Admin API (use (a)).
+  3. The action is audited, the affected user is notified, and the next sign-in forces
+     re-enrolment. All sessions of that user are revoked.
+- **Sole super_admin locked out (break-glass):**
+  1. The Supabase organisation owner (with its own MFA) removes the factor in the Supabase
+     dashboard.
+  2. They record the event in `audit.log` with a manual SQL statement (template in the runbook).
+  3. Recommendation: two Supabase organisation owners (salon owner + developer).
+- Password policy: minimum 10 characters. Leaked-password protection on (if the plan allows).
+  Sessions time-boxed (inactivity 12 h for admins).
+
+### 11.5 Internal messaging (D5)
+| Table | Columns | Rules |
+| --- | --- | --- |
+| `message_threads` | `id`, `kind` (`direct` / `to_management`), `subject`, `entity_table`, `entity_id` (optional link, e.g. a leave request), `created_by`, `created_at`, `closed_at` | Staff can start only `to_management` threads, visible to everyone with the `messages.management` permission (admins). Admins can start `direct` threads to one employee. **No staff-to-staff threads.** |
+| `message_thread_members` | PK (`thread_id`, `profile_id`), `last_read_at` | Membership drives RLS and unread counts |
+| `messages` | `id`, `thread_id`, `sender_id`, `body` (≤ 4000), `created_at`, `edited_at`, `deleted_at` (soft) | Insert by members only. Edit or delete own within 15 min. Append history in audit |
+| `announcements` | `id`, `location_id` (null = all), `title`, `body`, `audience_role` (all / staff / admin), `publish_at`, `expires_at`, `pinned`, `created_by` | Created by `messages.announce` (admins) |
+| `announcement_reads` | PK (`announcement_id`, `profile_id`), `read_at` | Read confirmation, visible to admins |
+
+- **Reused UI:**
+  - The existing `NotificationCenter` bell gets the new kind `nachricht`.
+  - Messages open in the existing `Dialog`/`Card` components.
+  - Announcements appear as a card on the existing `/staff` and `/admin` overviews.
+  - Routes are unchanged: the inbox is a dialog or panel inside the existing Shell.
+- **Realtime:** `messages` and `announcements` join the publication. RLS is applied to Realtime.
+- New permissions (added in that step and mirrored in `permissions.ts`): `messages.management`,
+  `messages.announce`.
+- Retention: configurable (§11.7). Proposal: 2 years.
+
+### 11.6 Reports (PDF and Excel)
+- Data comes from SQL views with `security_invoker = true`, so RLS applies to exports exactly as
+  on screen. Metric definitions stay those of DATABASE.md §8.
+- **Excel (.xlsx):** generated server-side in a Route Handler with `exceljs` (new dependency,
+  added in that step). CSV stays available.
+- **PDF:** server-generated with `@react-pdf/renderer` (new dependency) for payroll preparation,
+  attendance and reports. The existing print layout stays as a fallback.
+- Files are streamed to the browser and **not stored**. Every export is written to
+  `audit.access_log` (who, what, filter).
+
+### 11.7 Retention, legal holds, deletion exceptions (D7)
+- `retention_policies(category pk, retain_months, anchor, action, is_enforced default false,
+  approved_by, approved_at, legal_reference, note)`.
+  - `anchor` examples: `closed_at`, `last_visit_at`, `year_end`.
+  - `action`: `delete`, `anonymize` or `report_only`.
+- `legal_holds(id, table_name, record_id, reason, placed_by, placed_at, released_at)`. Rows under
+  an active hold are never deleted or anonymised. Use it for disputes, tax audits and
+  labour-court cases.
+- The nightly job runs in **report-only mode** until a policy has `is_enforced = true`. Setting
+  it to true requires super_admin + MFA + the reference to the legal or accounting approval. It
+  is audited.
+- Statutory minimums are **floors**: a policy cannot be set below them.
+  - attendance ≥ 24 months (§ 16 ArbZG);
+  - payroll records 8/10 years (AO § 147, HGB § 257);
+  - applies to every category with a legal minimum.
+- Deletion runs in batches inside transactions. Each run writes a summary (category, count) to
+  `audit.log`, never the deleted personal data itself.
+
+### 11.8 Booking rules (preserved and configurable)
+- `booking_settings.mode` per location: `REQUEST_ONLY` (current) / `ONLINE_ONLY` / `BOTH` /
+  `DISABLED`.
+  - "Booking activation / deactivation" means switching to or from `DISABLED`.
+  - Online modes stay blocked by the RPC until online booking is released.
+- `walk_in_rules(location_id, audience, weekday)` + `walk_in_enabled`. **Seed preserves today's
+  rule: Herren Friday (5) and Saturday (6) walk-in only.** The rule is editable in Einstellungen
+  and enforced server-side in `create_appointment` and `submit_callback_request`.
+- Appointment rules (lead time, horizon, cancellation cutoff, staff may decide or cancel own) are
+  configurable in `booking_settings`.
+- **The current workflow is unchanged:**
+  1. The customer sends a request.
+  2. It appears in admin "Terminanfragen".
+  3. The admin converts it after the availability check.
+  4. The appointment is `pending` → `confirmed` by an admin, or by the assigned staff member if
+     the policy allows.
+
+### 11.9 Time zone & integrity
+- **Instants** (appointments, clock events, logs) are `timestamptz`. **Wall-clock rules** (opening
+  hours, shifts) are `time` + the location's `timezone`.
+- Conversion uses `private.local_to_utc()` / `private.local_date()`, based on the IANA database,
+  so daylight saving is correct (tested for 2027-03-28 and 2027-10-31 in §14).
+- Bookable slots lie inside opening hours (≥ 09:00), so the DST gap and overlap (02:00–03:00)
+  never fall into a bookable range.
+- Worked time is computed from real elapsed time, so a DST night counts correctly.
+- **Integrity:**
+  - foreign keys everywhere;
+  - check constraints for every business rule that fits in one row;
+  - exclusion constraints for overlaps (appointments, schedule versions, payroll profile
+    versions);
+  - state changes only in RPCs, which run as one transaction each;
+  - advisory locks where a rule spans rows (last super admin, singleton settings, month close).
+
+### 11.10 Private storage for sensitive documents
+| Bucket | Content | Access |
+| --- | --- | --- |
+| `applications` | applicant CVs (PDF) | admins with `applications.manage` + MFA, 60 s signed URLs, every access in `audit.access_log` |
+| `hr-documents` | employment contracts, written agreements behind deductions (§11.3), certificates if ever needed | path `{employee_id}/…`. Read: `employees.manage` + MFA, or the employee for files marked `shared_with_employee`. Write: admins. Signed URLs only |
+| `media` | public website images | public read, admin write |
+
+The private buckets have no public URLs and no anon policies. MIME types and sizes are
+restricted per bucket. Uploads are checked server-side (magic bytes).
+
+---
+
+## 12. Environments (D2)
+
+| | local | staging (prepared, later) | production |
+| --- | --- | --- | --- |
+| Supabase | CLI + Docker (`npx supabase start`) | separate hosted project, EU | existing project, Ireland |
+| Data | fictional, rolled-back test fixtures + local `seed.sql` | synthetic only | real only, **never test data** |
+| Migrations | `db reset` any time | `db push` after local tests | `db push` **only after written approval of the step** |
+| Keys | local keys in `.env.local` | Vercel Preview env | Vercel Production env + salon password manager |
+
+- Details and commands: `supabase/README.md`.
+- **Action after approval:** `.env.local` currently holds the production keys. Once the local
+  stack runs, it is switched to the local keys, so `npm run dev` can never write into
+  production. The production values stay in the password manager and go into Vercel at go-live.
+
+---
+
+## 13. Backup & disaster recovery
+
+| Topic | Plan |
+| --- | --- |
+| Plan level | **Supabase Pro** before go-live: daily backups, 7 days retained. **PITR add-on recommended** (restore to any second within the window). The free plan has no usable backups |
+| Second copy | Weekly logical dump (`supabase db dump`, schema + data), encrypted (age/GPG), stored in an EU storage account owned by the salon, kept 8 weeks. Keys in the password manager |
+| Storage objects | **Not part of database backups.** The `applications`, `hr-documents` and `media` buckets are synced weekly to the same encrypted storage |
+| Targets | RPO ≤ 24 h (≤ minutes with PITR). RTO ≤ 4 h |
+| Restore drill | Quarterly: restore the latest dump into the local or staging stack, run the test suite, record the result in the runbook. **Never restore over production without a decision by the owner** |
+| Migration safety | Fresh backup confirmed before every production push. Additive, forward-only migrations preferred. Rollback scripts in `supabase/rollback/`. Destructive changes in a separate, explicitly approved step |
+| Secrets | Secret keys rotatable in Supabase (new `sb_secret_` key, then revoke the old one). Rotation after any suspected leak and when staff with access leave |
+| Incident | Runbook: revoke keys → assess `audit.log` → inform the owner → DSGVO Art. 33 notification within 72 h if personal data is affected |
+
+---
+
+## 14. Step 1 — Foundation & identity core (APPLIED 2026-12-04, 66/66 tests green)
+
+> **Strategy change 2026-12-04 (owner decision):** during the initial phase the existing hosted
+> project is used directly for development while it contains no real data. No Docker, no second
+> project. The local-stack instructions below and in §12 apply again **before real data
+> exists** (§15). Execution record: §15.
+
+Files:
+
+| File | Purpose |
+| --- | --- |
+| `supabase/migrations/20261204120000_foundation.sql` | the migration |
+| `supabase/tests/0001_foundation.test.sql` | 66 pgTAP security tests (local only, rolled back) |
+| `supabase/rollback/20261204120000_foundation.down.sql` | manual rollback |
+| `supabase/README.md` | environments, commands, Auth config |
+
+What it creates:
+
+1. **Schemas** `private` and `audit`, unreachable for every API role.
+2. **Explicit-grant baseline:**
+   - revokes Supabase's automatic grants in `public` for anon, authenticated and service_role;
+   - revokes PUBLIC `EXECUTE` on every function.
+3. **Types** `app_role`, `audience`.
+4. **Tables:**
+   - `locations` (seed: Hauptsalon, Europe/Berlin);
+   - `permissions` (the 24 keys from `permissions.ts`);
+   - `role_permissions` (same matrix as the code);
+   - `employees`;
+   - `profiles`;
+   - `profile_permission_overrides`;
+   - `account_invitations`.
+5. **Helpers:**
+   - `has_permission`, `is_admin` and `is_super_admin` are MFA-aware;
+   - `current_employee_id`;
+   - Berlin time conversion.
+6. **Guards (triggers):**
+   - only super_admin changes roles, never their own;
+   - admins cannot touch admin accounts;
+   - the last super_admin cannot be removed, including from the SQL console (advisory lock
+     against races);
+   - super-admin-only rights cannot be handed out;
+   - nobody edits their own rights;
+   - invitation rules.
+7. **Invitation-only account linking** via trigger on `auth.users`. It never blocks Supabase
+   Auth; failures are logged.
+8. **Audit trail:**
+   - generic trigger on all 7 tables;
+   - personal values (e-mail, phone) are redacted;
+   - append-only, even for the owner;
+   - `admin_audit_feed()` for admins with MFA.
+9. **RLS** on every table, with policies per operation.
+10. **Grants allow-list:** column-level where needed. **anon: nothing. service_role: nothing.**
+
+What the tests prove (66 assertions):
+
+- **Structure:**
+  - RLS is on everywhere;
+  - anon and service_role have zero table, column and function privileges;
+  - authenticated has exactly the allow-listed privileges;
+  - every SECURITY DEFINER function pins `search_path`.
+- **Access:**
+  - anon and the secret key cannot read employees or profiles;
+  - staff see only their own row;
+  - an admin without MFA sees only their own row;
+  - an admin with MFA sees all rows;
+  - a deactivated user sees nothing.
+- **Escalation attempts fail:**
+  - self-promotion;
+  - an admin changing roles or deactivating the owner;
+  - an admin inviting an admin;
+  - granting super-admin rights;
+  - editing one's own rights;
+  - removing the last super admin.
+- **Audit:**
+  - changes are recorded with actor and fields;
+  - personal values are redacted;
+  - log entries cannot be updated or deleted.
+- **Time:** Berlin conversion is correct on both DST switch days.
+
+What it deliberately does **not** do yet:
+- no salon data beyond the location name;
+- no customers, appointments, attendance or payroll tables (Steps 2–9);
+- no app code changes (auth wiring is Step 4);
+- no change to the website or dashboards.
+
+Execution order after approval:
+1. Install Docker Desktop.
+2. `npx supabase init` + Auth config.
+3. `npx supabase start`.
+4. `db reset`.
+5. `test db` (all 66 green).
+6. `db lint`.
+7. Report to the owner.
+8. **Production push only after a separate approval.**
+
+---
+
+## 15. Step 1 execution record (2026-12-04)
+
+| # | Action | Result |
+| --- | --- | --- |
+| 1 | Identity + emptiness checked immediately before execution | ref `qtxbuafmsmiipcpftdrp`, eu-west-1, Postgres 17.12. 0 auth users, 0 tables, 0 buckets, 0 objects, no migration history |
+| 2 | Schema snapshot | `supabase/snapshots/2026-12-04_before-foundation.catalog.json` (catalog-based, read-only). `db dump` needs Docker, so it was not used |
+| 3 | `db push` | `20261204120000_foundation` applied and present in `supabase_migrations.schema_migrations` |
+| 4 | Object verification | 2 schemas, 2 enums, 9 tables (7 public + 2 audit, all RLS), 22 policies, 21 functions (all `search_path` pinned), 20 triggers, grants exactly as allow-listed. **anon / service_role: zero grants** |
+| 5 | pgTAP suite | **66/66 passed** (single rolled-back statement, see `supabase/README.md`) |
+| 6 | Residue check | 0 auth users, 0 profiles, 0 employees, 0 invitations, 0 audit rows; pgTAP extension not installed; seeds unchanged (1 location, 24 permissions, 40 role rows) |
+| 7 | Live REST API check | anon: 401 on every table/RPC. Secret key: **403** on every table/RPC. OpenAPI schema visible only with the secret key |
+| 8 | `lint`, `typecheck`, `build` | all green; website and dashboards unchanged |
+
+Fixes during execution (tests only; the migration was not changed):
+- Test A6 sorted with `order by 1 collate "C"`. In Postgres that sorts by the constant 1, not
+  column 1. Now it sorts by the expression.
+- Test A6 compared `information_schema` values (collation "C") with plain text. Now it uses an
+  explicit `collate "default"`.
+- New runner `supabase/scripts/build-remote-test.mjs` (no dependencies): tests run without
+  Docker, with guaranteed rollback and per-statement error reporting.
+
+### 15.1 Remaining security limitations (documented, accepted for this phase)
+
+| # | Limitation | Why | Mitigation |
+| --- | --- | --- | --- |
+| R1 | **Database owner `postgres` bypasses RLS** (`BYPASSRLS`) and can alter or drop any of our objects, including disabling the audit triggers | Supabase's admin role by design | The DB password and dashboard access are the real perimeter. Keep the password only in the password manager and `.env.local`. MFA on the Supabase account. Two org owners. Rotate the DB password after this phase. Supabase platform logs record dashboard SQL |
+| R2 | **Audit log is append-only against API users and normal SQL, not against a determined owner** (owner can `alter table … disable trigger`) | Same as R1 | For legal-grade immutability later: periodic export of `audit.log` to external write-once storage (Step 12) |
+| R3 | `service_role` has `BYPASSRLS` | Supabase design | Compensated: zero table and function grants (verified via SQL and live API: 403). Future grants only for the RPCs named in §1.3 |
+| R4 | **Hosted DB used for development** (decision 2026-12-04) | owner decision | Tests refuse to run once any user exists. Fixtures are always rolled back. **Before real data:** separate dev/test database (§15.3) |
+| R5 | `.env.local` holds the production DB URL (full admin) and secret key on the dev machine | current phase | git-ignored, never printed (masking wrapper). Remove the DB URL after the development phase and rotate the password |
+| R6 | TLS certificate of the pooler is not pinned by the CLI connection | CLI default | Connection is encrypted. Optional: download the Supabase CA cert and use `sslmode=verify-full` |
+| R7 | The tests simulate API roles by `set role` + JWT claims inside Postgres. MFA (`aal2`) is simulated in the claims | standard pgTAP approach | Real MFA sign-in is verified end-to-end in Step 4 (auth wiring) with a dedicated test account that is deleted afterwards |
+| R8 | The `auth.users` trigger is verified with inserts as `postgres`, not through a real Supabase invite e-mail | no permanent accounts allowed yet | End-to-end invitation test in Step 4 |
+| R9 | `rls_auto_enable()` (Supabase-managed event-trigger function in `public`) had its PUBLIC execute revoked by our baseline | explicit-grant model | No functional effect: event triggers do not need EXECUTE. Documented here as the only touch on a Supabase-provided object |
+| R10 | Supabase plan level and backups not yet confirmed | §13 | Upgrade to Pro + PITR before real data |
+| R11 | Auth settings (password length, leaked-password check, MFA TOTP, session timeouts) are set in the dashboard, not in code | hosted project | Checklist in Step 4. Sign-up disabled ✅ (verified via API) |
+
+### 15.2 Proposed Step 2 — Salon settings, opening hours, holidays, walk-in rules
+
+Migration `0002_settings` (no personal data):
+- `business_settings`, `booking_settings` (mode REQUEST_ONLY, staff policy toggles),
+  `site_settings`, `attendance_settings`. Location-scoped where relevant.
+- `opening_hours` (seed Di–Fr 09–19, Sa 09–18, So/Mo closed), `opening_exceptions`,
+  `public_holidays` (Hessen 2027 seed), `walk_in_rules` (**seed: Herren Fr + Sa, preserving
+  today's rule**).
+- Public read for the website-relevant columns (anon `SELECT` via column grants). Writes need
+  `settings.manage` + MFA. Audit on every table.
+- RPC helpers `private.is_walk_in_only(location, audience, date)` and
+  `private.is_open(location, timestamptz)`, DST-correct.
+- Tests: anon reads only public columns (not `notification_email`); staff cannot write; admin
+  without MFA cannot write; walk-in and opening checks around DST and holidays; seed equals
+  `src/content/data/business.ts`.
+- No app code change yet: the website keeps reading `src/content/data` until the CMS step. The
+  seed is checked for equality with it.
+
+### 15.3 Before real data: separate development & test strategy (required)
+1. Create a separate dev/test database (second hosted project in the EU, or a local stack with
+   Docker). Same migrations, synthetic data only.
+2. Switch `.env.local` to it. Remove the production DB URL from the dev machine. Rotate the
+   production DB password and secret key.
+3. Production receives migrations only via approved `db push` after the suite passed on dev.
+4. Upgrade production to Pro + PITR. First backup and restore drill (§13).
