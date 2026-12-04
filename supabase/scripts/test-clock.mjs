@@ -95,7 +95,13 @@ if (!globalThis[FLAG]) {
     return Math.abs(fresh.anchor - anchor);
   }
   if (extra === 0) {
-    const drift = await verify();
+    let drift;
+    try {
+      drift = await verify();
+    } catch {
+      await sleep(2500); // one retry for a transient network problem; a second failure refuses to start
+      drift = await verify();
+    }
     if (drift > 2000) throw new Error(`[test-clock] unreliable: drift ${Math.round(drift)} ms against the server`);
   }
 
@@ -138,18 +144,30 @@ if (!globalThis[FLAG]) {
     }));
   }
 
-  // 6. periodic re-verification (monotonic anchor should never drift; if it does: abort)
+  // 6. periodic re-verification. The monotonic anchor should never drift.
+  //    - real drift > 2 s (with good samples)        → unreliable immediately
+  //    - no usable samples (network problem)         → retried; 3 failed rounds in a row → unreliable
+  //    Unreliable: the MAIN test process only sets a flag (its next clock check throws, so the
+  //    test's `finally` clean-up still runs); child processes (app servers) exit.
   if (extra === 0) {
+    const isMainTestProcess = source === "measured";
+    const UNRELIABLE = Symbol.for("ph.e2e.testClockUnreliable");
+    let failedRounds = 0;
+    const markUnreliable = (reason) => {
+      console.error(`[test-clock] UNRELIABLE in pid ${process.pid}: ${reason}`);
+      if (isMainTestProcess) globalThis[UNRELIABLE] = reason;
+      else process.exit(70);
+    };
     const timer = setInterval(async () => {
+      if (globalThis[UNRELIABLE]) return;
       try {
         const drift = await verify();
-        if (drift > 2000) {
-          console.error(`[test-clock] UNRELIABLE: drift ${Math.round(drift)} ms – aborting process`);
-          process.exit(70);
-        }
+        failedRounds = 0;
+        if (drift > 2000) markUnreliable(`drift ${Math.round(drift)} ms against the server`);
       } catch (e) {
-        console.error(`[test-clock] UNRELIABLE: ${e.message} – aborting process`);
-        process.exit(70);
+        failedRounds += 1;
+        console.error(`[test-clock] verification round failed (${failedRounds}/3): ${e.message}`);
+        if (failedRounds >= 3) markUnreliable(`server time not verifiable for ${failedRounds} rounds`);
       }
     }, 30_000);
     timer.unref();

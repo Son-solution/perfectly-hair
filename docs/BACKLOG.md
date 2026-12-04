@@ -1,0 +1,47 @@
+# Implementation backlog (unfinished features)
+
+Living list. Every feature that was deferred, prepared without UI, or is still running on demo
+data. Ordered by phase; items move to "done" only after implementation + tests.
+
+Last update: 2026-12-04 (after Step 5).
+
+## A. Final dashboard integration phase (deferred by owner decision 2026-12-04)
+| # | Feature | Prepared in | State |
+| --- | --- | --- | --- |
+| A1 | Per-user permission management UI (grant/revoke overrides, role changes by super admin) | Step 1 (`profile_permission_overrides`, guards, RLS) | DB + RLS ready, UI demo ("Einstellungen → Benutzer & Rollen") |
+| A2 | Upload UI for employee documents (contracts, agreements) incl. share toggle | Step 5 (`employee_documents`, bucket `hr-documents`, policies) | tested via the Storage API, no UI |
+| A3 | Profile photo upload (internal) | Step 5 (bucket `employee-photos`) | no UI |
+| A4 | Team profile editing + publishing with documented consent (`employee_public_profiles`) | Step 5 | no UI; website team page still from `catalogue.ts` |
+| A5 | Multi-location assignment UI, location per shift | Step 5 (`employee_locations`, `location_id` on shifts) | UI uses the home location |
+| A6 | Configuration UI for employment types and absence types | Step 5 | tables + RLS ready |
+| A7 | Warning in the schedule editor when shifts fall outside opening hours | Step 5 | closures/holidays shown in the staff schedule only |
+| A8 | Compensation editing UI (versioned pay model) | Step 5 (`employee_compensation`) | no UI (payroll step) |
+| A9 | Settings UI for salon data, hours, exceptions, holidays, booking/walk-in rules, booking mode switch | Step 2 tables | Settings page still demo (read-only from content files) |
+| A10 | Services & prices editor saving to the database | Step 3 tables | editor validates only, saves nothing |
+| A11 | Website reads business data, hours, services, prices from the database (content repository switch) | Steps 2–3 | website still reads `src/content/data/*` |
+
+## B. Later implementation steps (planned)
+| # | Feature | Step |
+| --- | --- | --- |
+| B1 | Attendance / time clock with server time, corrections, requests | 8 |
+| B2 | Payroll preparation, adjustments, period close, exports | 9 |
+| B3 | Notifications (in-app, Realtime), e-mail outbox (Resend), internal messaging, announcements | 10 |
+| B4 | CMS (pages, sections, media, gallery, navigation) | 11 |
+| B5 | Retention policies, legal holds, report-only → enforced deletion after approval | 12 |
+| B6 | Job applications (private CV bucket, retention) | 7 |
+| B7 | PDF/Excel reports | 9/12 |
+
+## C. Production readiness (open)
+| # | Item |
+| --- | --- |
+| C1 | Real e-mail delivery: custom SMTP (Resend) + German templates with `token_hash` links |
+| C2 | Browser-based tests on real phones (iPhone Safari, Android Chrome) |
+| C3 | Authentication tests with an unmodified system clock (CI or another machine) |
+| C4 | First super admin via `supabase/bootstrap/first-super-admin.md` |
+| C5 | Separate dev/test database before real data; rotate DB password + secret key (§15.3) |
+| C6 | Supabase Pro + PITR, backup/restore drill (§13) |
+| C7 | Legal confirmations: leave rules (§19.5), retention periods (§6/§11.7), Datenschutz texts |
+| C8 | Vercel production environment variables; never set test variables there |
+
+## Done
+- Steps 1–5 (see docs/PHASE_5B_ARCHITECTURE.md §14–19).

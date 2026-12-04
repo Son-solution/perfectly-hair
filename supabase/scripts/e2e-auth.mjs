@@ -163,7 +163,19 @@ async function totp(secret) {
 
 /* ------------------------------------------------------------------ test clock checks */
 /** Re-measure the Supabase server time (HTTPS) and compare with the test clock's anchor. */
-async function assertClock(label) {
+async function assertClock(label, attempt = 1) {
+  const flagged = globalThis[Symbol.for("ph.e2e.testClockUnreliable")];
+  if (flagged) throw new Error(`clock synchronisation unreliable before "${label}": ${flagged} – aborting`);
+  try {
+    await clockCheckOnce(label);
+  } catch (e) {
+    if (attempt >= 2) throw e;
+    console.error(`   (clock check before "${label}" inconclusive, retrying once)`);
+    await new Promise((r) => setTimeout(r, 3000));
+    await assertClock(label, attempt + 1);
+  }
+}
+async function clockCheckOnce(label) {
   const anchor = Number(process.env.E2E_TEST_CLOCK_ANCHOR);
   const hr = () => Number(process.hrtime.bigint()) / 1e6;
   const iv = [];
@@ -483,6 +495,104 @@ async function main() {
   check("unused invitation can be withdrawn (auth user removed)", wd.status === 200 && !gone?.user, `${wd.status} ${JSON.stringify(wd.data)}`);
   const wd2 = await post(sa.jar, "/api/konten/einladung-zurueckziehen", { json: { userId: ids.staff } });
   check("an accepted invitation cannot be withdrawn (suspend instead)", wd2.status === 409, String(wd2.status));
+  section("Step 5: employees, schedules, leave, documents (real dashboard data)");
+  await assertClock("step 5");
+  const P = (a) => `/api/personal/${a}`;
+  const staffEmp = invStaff.data.employeeId;
+  const st5 = back.jar; // staff session after reactivation
+  const c1 = await post(st5, P("mitarbeiter-anlegen"), { json: { firstName: "X", lastName: "Y" } });
+  check("staff cannot create employees (403)", c1.status === 403, String(c1.status));
+  const c2 = await post(sa.jar, P("mitarbeiter-anlegen"), { json: { firstName: "E2E", lastName: "OhneZugang", email: mail("noacc"), employmentType: "minijob", contractHoursWeek: 10 } });
+  check("super admin creates an employee record without account", c2.status === 200 && c2.data?.id, `${c2.status} ${c2.data?.message ?? ""}`);
+  const badType = await post(sa.jar, P("mitarbeiter-speichern"), { json: { id: c2.data?.id, firstName: "E2E", lastName: "OhneZugang", employmentType: "erfunden" } });
+  check("unknown employment type rejected with a German message", badType.status === 400 && /nicht \(mehr\) gültig/.test(badType.data?.message ?? ""), `${badType.status} ${badType.data?.message}`);
+  const shifts = [2, 3, 4, 5].map((weekday) => ({ weekday, starts: "09:00", ends: "17:00", breakMinutes: 30 })).concat([{ weekday: 6, starts: "09:00", ends: "14:00", breakMinutes: 0 }]);
+  const sched = await post(sa.jar, P("dienstplan"), { json: { id: staffEmp, validFrom: "2027-01-04", shifts, note: "E2E Plan" } });
+  check("super admin sets a weekly schedule", sched.status === 200, `${sched.status} ${sched.data?.message ?? ""}`);
+  const badShift = await post(sa.jar, P("dienstplan"), { json: { id: staffEmp, validFrom: "2027-02-01", shifts: [{ weekday: 2, starts: "09:00", ends: "13:00", breakMinutes: 0 }, { weekday: 2, starts: "12:00", ends: "15:00", breakMinutes: 0 }] } });
+  check("overlapping shifts rejected with a German message", badShift.status === 409 && /überschneiden/.test(badShift.data?.message ?? ""), `${badShift.status} ${badShift.data?.message}`);
+  const noEnt = await post(st5, P("beantragen"), { json: { type: "urlaub", from: "2027-01-12", to: "2027-01-15", dayPart: "ganztags" } });
+  check("vacation without entitlement is refused (no statutory default)", noEnt.status === 409 && /Urlaubsanspruch/.test(noEnt.data?.message ?? ""), `${noEnt.status} ${noEnt.data?.message}`);
+  const ent = await post(sa.jar, P("anspruch"), { json: { id: staffEmp, year: 2027, baseDays: 10, carriedOverDays: 0 } });
+  check("super admin sets the 2027 entitlement (test value)", ent.status === 200, `${ent.status} ${ent.data?.message ?? ""}`);
+  const req1 = await post(st5, P("beantragen"), { json: { type: "urlaub", from: "2027-01-12", to: "2027-01-15", dayPart: "ganztags", note: "E2E" } });
+  check("staff requests vacation through the app", req1.status === 200 && req1.data?.id, `${req1.status} ${req1.data?.message ?? ""}`);
+  const ownReq = await rest(st5.session().access_token, "leave_requests?select=days,status");
+  check("REST: staff sees the request with server-calculated working days (4)", ownReq.body?.length === 1 && Number(ownReq.body[0].days) === 4, JSON.stringify(ownReq.body));
+  const dupReq = await post(st5, P("beantragen"), { json: { type: "urlaub", from: "2027-01-14", to: "2027-01-14", dayPart: "ganztags" } });
+  check("overlapping request refused", dupReq.status === 409 && /Zeitraum/.test(dupReq.data?.message ?? ""), `${dupReq.status} ${dupReq.data?.message}`);
+  const tooMuch = await post(st5, P("beantragen"), { json: { type: "urlaub", from: "2027-02-01", to: "2027-03-31", dayPart: "ganztags" } });
+  check("request above the balance refused", tooMuch.status === 409 && /reicht nicht/.test(tooMuch.data?.message ?? ""), `${tooMuch.status} ${tooMuch.data?.message}`);
+  const stDecide = await post(st5, P("entscheiden"), { json: { requestId: req1.data.id, approve: true } });
+  check("staff cannot approve (403)", stDecide.status === 403, String(stDecide.status));
+  const approve = await post(sa.jar, P("entscheiden"), { json: { requestId: req1.data.id, approve: true } });
+  check("super admin approves the request", approve.status === 200, `${approve.status} ${approve.data?.message ?? ""}`);
+  const stCancel = await post(st5, P("stornieren"), { json: { requestId: req1.data.id } });
+  check("staff cannot cancel an approved request", stCancel.status === 409, `${stCancel.status} ${stCancel.data?.message}`);
+  const sickNote = await post(sa.jar, P("abwesenheit-erfassen"), { json: { id: staffEmp, type: "krank", from: "2027-02-09", to: "2027-02-09", dayPart: "ganztags", note: "Grippe" } });
+  check("no diagnosis can be stored with sick leave", sickNote.status === 400, `${sickNote.status} ${sickNote.data?.message}`);
+  const sick = await post(sa.jar, P("abwesenheit-erfassen"), { json: { id: staffEmp, type: "krank", from: "2027-02-09", to: "2027-02-10", dayPart: "ganztags", certificate: true } });
+  check("super admin records a sick absence (no details)", sick.status === 200, `${sick.status} ${sick.data?.message ?? ""}`);
+  const note = await post(sa.jar, P("notiz"), { json: { id: staffEmp, text: "E2E interne Notiz" } });
+  check("super admin writes an internal note", note.status === 200, String(note.status));
+  const stTok5 = st5.session().access_token;
+  const n1 = await rest(stTok5, "employee_notes?select=id");
+  check("REST: staff never see internal notes about themselves", Array.isArray(n1.body) && n1.body.length === 0, JSON.stringify(n1.body).slice(0, 80));
+  const h1 = await rest(stTok5, "employment_history?select=employee_id");
+  check("REST: staff see only their own employment history", Array.isArray(h1.body) && h1.body.length > 0 && h1.body.every((r) => r.employee_id === staffEmp), JSON.stringify(h1.body).slice(0, 120));
+  const e5 = await rest(stTok5, "employees?select=id");
+  check("REST: staff still see only their own employee row", e5.body?.length === 1, JSON.stringify(e5.body).slice(0, 80));
+  const w1 = await rest(stTok5, "work_schedules?select=employee_id");
+  check("REST: staff see only their own schedules", Array.isArray(w1.body) && w1.body.every((r) => r.employee_id === staffEmp), JSON.stringify(w1.body).slice(0, 120));
+  const pubAnon = await fetch(`${SB_URL}/rest/v1/employee_public_profiles?select=slug`, { headers: { apikey: PUB } }).then((r) => r.json());
+  check("REST: no team profile is published automatically", Array.isArray(pubAnon) && pubAnon.length === 0, JSON.stringify(pubAnon).slice(0, 80));
+  const pg1 = await get(sa.jar, "/admin/employees");
+  check("admin page: employee directory shows real employees", pg1.status === 200 && pg1.text.includes("Mitarbeiter") && pg1.text.includes("OhneZugang") && !pg1.text.includes("Beispiel"), String(pg1.status));
+  const pg2 = await get(sa.jar, `/admin/employees/${staffEmp}`);
+  check("admin page: employee record renders (real data)", pg2.status === 200 && pg2.text.includes("Dienstplan") && pg2.text.includes("E2E"), String(pg2.status));
+  const pg3 = await get(sa.jar, "/admin/leave");
+  check("admin page: leave overview renders", pg3.status === 200 && pg3.text.includes("Urlaubssalden"), String(pg3.status));
+  const pg4 = await get(st5, "/staff/schedule", { ua: UA_MOBILE });
+  check("staff page (mobile UA): own schedule + profile", pg4.status === 200 && pg4.text.includes("Meine Angaben"), String(pg4.status));
+  const pg5 = await get(st5, "/staff/leave", { ua: UA_MOBILE });
+  check("staff page (mobile UA): own leave balance and requests", pg5.status === 200 && pg5.text.includes("Verbleibend") && pg5.text.includes("Genehmigt"), String(pg5.status));
+  const pg6 = await get(st5, "/admin/employees");
+  check("staff cannot open the admin employee directory", pg6.redirect === "/staff", `${pg6.status} ${pg6.redirect}`);
+
+  // private document storage, real Storage API with each user's own token
+  const asUser = (tok) => createClient(SB_URL, PUB, { global: { headers: { Authorization: `Bearer ${tok}` } }, auth: { persistSession: false, autoRefreshToken: false } });
+  const saTok = sa.jar.session().access_token;
+  const path = `${staffEmp}/e2e-vertrag-${RUN}.pdf`;
+  const pdf = Buffer.from("%PDF-1.4\n% E2E Testdokument\n%%EOF\n");
+  const up = await asUser(saTok).storage.from("hr-documents").upload(path, pdf, { contentType: "application/pdf" });
+  check("super admin uploads a contract to the PRIVATE bucket", !up.error, up.error?.message);
+  const stUp = await asUser(stTok5).storage.from("hr-documents").upload(`${staffEmp}/selbst-${RUN}.pdf`, pdf, { contentType: "application/pdf" });
+  check("staff cannot upload HR documents", !!stUp.error);
+  const docIns = await rest(saTok, "employee_documents", { method: "POST", body: JSON.stringify({ employee_id: staffEmp, kind: "vertrag", title: "E2E Vertrag", storage_path: path, mime_type: "application/pdf", size_bytes: pdf.length }) });
+  check("document metadata stored", docIns.status === 201, `${docIns.status} ${JSON.stringify(docIns.body).slice(0, 120)}`);
+  const d1 = await asUser(stTok5).storage.from("hr-documents").download(path);
+  check("staff cannot read an unshared document", !!d1.error);
+  const anonD = await createClient(SB_URL, PUB, { auth: { persistSession: false } }).storage.from("hr-documents").download(path);
+  check("the public cannot read HR documents", !!anonD.error);
+  await rest(saTok, `employee_documents?storage_path=eq.${encodeURIComponent(path)}`, { method: "PATCH", body: JSON.stringify({ shared_with_employee: true }) });
+  const d2 = await asUser(stTok5).storage.from("hr-documents").download(path);
+  check("staff can read their own document once it is shared", !d2.error, d2.error?.message);
+  const rm = await asUser(saTok).storage.from("hr-documents").remove([path]);
+  check("test document removed again", !rm.error && rm.data?.length === 1, rm.error?.message);
+
+  // termination closes access, even for previously issued tokens
+  const stRefresh5 = st5.session().refresh_token;
+  const term = await post(sa.jar, P("beenden"), { json: { id: staffEmp, endDate: "2026-12-31", reason: "E2E Austritt" } });
+  check("super admin terminates the employment", term.status === 200 && !term.data?.warning, `${term.status} ${JSON.stringify(term.data)}`);
+  const e6 = await rest(stTok5, "employees?select=id");
+  check("REST: old token of the terminated employee reads nothing", Array.isArray(e6.body) && e6.body.length === 0, JSON.stringify(e6.body).slice(0, 80));
+  check("refresh token of the terminated employee no longer works", !(await refreshWorks(stRefresh5)));
+  const termLogin = await login(mail("staff"), PW.staff);
+  check("terminated employee cannot sign in", termLogin.r.redirect === "/anmelden?fehler=anmeldung", termLogin.r.redirect);
+  const del = await rest(saTok, `employees?id=eq.${staffEmp}`, { method: "DELETE" });
+  check("employees cannot be deleted through the API (archive only)", del.status >= 400 || (Array.isArray(del.body) && del.body.length === 0), String(del.status));
+  const arch = await post(sa.jar, P("archivieren"), { json: { id: staffEmp } });
+  check("terminated employee can be archived", arch.status === 200, `${arch.status} ${arch.data?.message ?? ""}`);
   void saMfa;
   check("server logged no Next.js render/prerender errors during the run", renderErrors.length === 0, renderErrors.slice(0, 2).join(" | "));
 }
@@ -494,6 +604,7 @@ async function cleanup() {
   console.log("audit entries written during the run (kept, immutable):", JSON.stringify(auditActions));
   await sqlRetry(`do $$ begin
       perform set_config('app.maintenance_allow_last_super_admin', 'on', true);
+      perform set_config('app.maintenance_cleanup', 'on', true);
       delete from auth.users where email like 'e2e-%@example.com';
       delete from public.account_invitations where email like 'e2e-%@example.com';
       delete from public.employees where email like 'e2e-%@example.com';
@@ -503,12 +614,14 @@ async function cleanup() {
       (select count(*) from auth.sessions)::int sessions, (select count(*) from auth.refresh_tokens)::int refresh_tokens,
       (select count(*) from auth.mfa_factors)::int mfa_factors, (select count(*) from public.profiles)::int profiles,
       (select count(*) from public.employees)::int employees, (select count(*) from public.account_invitations)::int invitations,
-      (select count(*) from public.profile_permission_overrides)::int overrides, (select count(*) from private.auth_rate_limits)::int rate_limits`);
+      (select count(*) from public.profile_permission_overrides)::int overrides, (select count(*) from private.auth_rate_limits)::int rate_limits,
+      (select count(*) from storage.objects where bucket_id in ('hr-documents', 'employee-photos'))::int storage_objects,
+      (select count(*) from public.leave_requests)::int leave_requests, (select count(*) from public.work_schedules)::int schedules`);
   const l = left[0] ?? {};
   check("clean-up: no auth users, identities, sessions, refresh tokens or MFA factors left",
     l.users === 0 && l.identities === 0 && l.sessions === 0 && l.refresh_tokens === 0 && l.mfa_factors === 0, JSON.stringify(l));
   check("clean-up: no profiles, employees, invitations, overrides or rate-limit rows left",
-    l.profiles === 0 && l.employees === 0 && l.invitations === 0 && l.overrides === 0 && l.rate_limits === 0, JSON.stringify(l));
+    l.profiles === 0 && l.employees === 0 && l.invitations === 0 && l.overrides === 0 && l.rate_limits === 0 && l.storage_objects === 0 && l.leave_requests === 0 && l.schedules === 0, JSON.stringify(l));
 }
 
 try {

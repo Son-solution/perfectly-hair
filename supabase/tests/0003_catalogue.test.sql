@@ -41,11 +41,11 @@ select is((select count(*) from information_schema.role_table_grants where grant
   0::bigint, 'S2 anon has no table-level privileges');
 select set_eq(
   $$select distinct table_name::text collate "default" from information_schema.column_privileges
-     where grantee = 'anon' and table_schema = 'public'$$,
+     where grantee = 'anon' and table_schema = 'public' and table_name not in ('absence_types', 'employee_compensation', 'employee_documents', 'employee_locations', 'employee_notes', 'employee_public_profiles', 'employment_history', 'employment_types', 'leave_adjustments', 'leave_entitlements', 'leave_requests', 'schedule_exception_shifts', 'schedule_exceptions', 'work_schedule_shifts', 'work_schedules')$$,
   $$values ('audience_booking_rules'), ('booking_settings'), ('business_settings'), ('holiday_regions'),
            ('locations'), ('opening_exception_hours'), ('opening_exceptions'), ('opening_hours'),
            ('public_holidays'), ('walk_in_rules'), ('service_categories'), ('services'), ('service_prices')$$,
-  'S3 anon can read exactly the approved public tables (cumulative)');
+  'S3 anon can read exactly the approved public tables (Steps 1–3; cumulative: newest suite)');
 select is((select count(*) from information_schema.column_privileges
             where grantee = 'anon' and table_schema = 'public' and privilege_type <> 'SELECT'),
   0::bigint, 'S4 anon is read-only everywhere');
@@ -69,7 +69,7 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
   0::bigint, 'S8 every SECURITY DEFINER function pins search_path');
 select results_eq(
   $$select (table_name::text || ':' || privilege_type::text) collate "default" from information_schema.role_table_grants
-     where grantee = 'authenticated' and table_schema = 'public'
+     where grantee = 'authenticated' and table_schema = 'public' and table_name not in ('absence_types', 'employee_compensation', 'employee_documents', 'employee_locations', 'employee_notes', 'employee_public_profiles', 'employment_history', 'employment_types', 'leave_adjustments', 'leave_entitlements', 'leave_requests', 'schedule_exception_shifts', 'schedule_exceptions', 'work_schedule_shifts', 'work_schedules')
      order by (table_name::text || ':' || privilege_type::text) collate "C"$$,
   $$values ('account_invitations:SELECT'), ('audience_booking_rules:SELECT'), ('booking_settings:SELECT'),
            ('business_settings:SELECT'), ('employee_services:DELETE'), ('employee_services:SELECT'),
@@ -83,7 +83,7 @@ select results_eq(
            ('service_categories:SELECT'), ('service_price_history:SELECT'),
            ('service_prices:DELETE'), ('service_prices:SELECT'), ('services:SELECT'),
            ('walk_in_rules:DELETE'), ('walk_in_rules:SELECT')$$,
-  'S9 authenticated table privileges match the cumulative allow-list exactly');
+  'S9 authenticated table privileges (Steps 1–3) match the allow-list exactly');
 select is((select count(*) from information_schema.columns
             where table_schema = 'public' and data_type in ('real', 'double precision', 'money')),
   0::bigint, 'S10 no floating-point or money columns anywhere in public');

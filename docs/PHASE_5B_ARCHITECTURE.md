@@ -1386,3 +1386,174 @@ clock. Fixed in `getAuthContext`. The E2E now fails on any such server error.
 - Wire the existing admin cards "Mitarbeiter hinzufügen" / "Zugang & Status" to
   `/api/konten/*`.
 - Replace the employee, schedule and leave demo data in `repository.ts` (signatures unchanged).
+
+> Implemented in §19. Difference from this proposal: connected pages read through a new
+> `src/features/staff/repository.ts`; the demo repository stays for preview/demo mode and the
+> not-yet-connected boards.
+
+---
+
+## 19. Step 5 — Employees, work schedules, leave & absences (APPLIED 2026-12-04)
+
+### 19.1 Files
+| Area | Files |
+| --- | --- |
+| Database | `supabase/migrations/20261204160000_staff.sql`, `…161000_staff_maintenance.sql`, `supabase/tests/0005_staff.test.sql` (82), rollbacks for both |
+| Data access | `src/features/staff/{types,repository,time}.ts` (user session only, RLS decides visibility) |
+| API | `src/app/api/personal/[aktion]/route.ts` (16 actions: employee create/edit/status/termination/archive, services, schedule versions and exceptions, entitlement, adjustment, note, record absence, decide, cancel, request) |
+| UI | `src/components/dashboard/personal/{useApi,CreateEmployee,EmployeeRecord,LeaveAdmin,MyLeaveLive}.tsx` |
+| Pages | `/admin/employees`, `/admin/employees/[id]`, `/admin/leave`, `/staff/schedule`, `/staff/leave`. With Supabase Auth active: real data. Otherwise (local preview, client demo): the previous demo views, unchanged |
+
+### 19.2 Data model (extends `employees` from Step 1, no second employee table)
+| Table | Purpose |
+| --- | --- |
+| `employees` (+ columns) | `employment_status` (active / suspended = ruhend / terminated), `termination_reason`, `archived_at/by`. `employment_type` now a FK to `employment_types` (configurable; seed = the Step-1 values). `is_active` is derived (not terminated, not archived) |
+| `employment_types` | Vollzeit, Teilzeit, Minijob, Ausbildung, Aushilfe + own types |
+| `employment_history` | **immutable** log of changes to type, status, dates, contract hours, vacation days, position, home location (written by trigger) |
+| `employee_locations` | multiple locations per employee. The home location is always included and cannot be removed |
+| `employee_notes` | internal admin notes (never visible to the employee) |
+| `employee_public_profiles` | website team profile, separate from HR data. **Hidden by default, publishing requires documented consent.** anon sees no employee id |
+| `employee_compensation` | prepared for payroll: versioned hourly or monthly model, no overlaps. Nothing calculated |
+| `employee_documents` + buckets `hr-documents`, `employee-photos` | **private** storage. Managers (+MFA) read/write. The employee reads only documents explicitly shared with them |
+| `work_schedules` + `work_schedule_shifts` | versioned weekly plans (`valid_from/to`, no overlapping versions), several shifts per day, break per shift, location per shift |
+| `schedule_exceptions` + `…_shifts` | day off or deviating shifts on one date |
+| `absence_types` | Urlaub (deducts), Krankheit (no approval, **no notes/diagnosis**), Sonstige + configurable types |
+| `leave_entitlements` | per employee **and year**: base days, carry-over, carry-over expiry. **No hardcoded statutory value** |
+| `leave_adjustments` | manual +/- with mandatory reason (audited) |
+| `leave_requests` | type, period, full / morning / afternoon, server-calculated days, status beantragt / genehmigt / abgelehnt / storniert, decision note. No overlaps (exclusion constraint) |
+
+### 19.3 Rules (database)
+- **Working days** = days with planned shifts (exception > valid version) that are not a salon
+  closure or public holiday of the home location (unconfirmed holiday closing counts as closed,
+  as in Step 2).
+  - Half day = 0.5.
+  - No schedule → no calculation (refused, no guessing).
+  - 0 working days → refused.
+- **Vacation checks:**
+  - needs an entitlement for that year;
+  - must not exceed the remaining balance (approved + pending counted);
+  - one calendar year per request;
+  - not in the past.
+  The balance is re-checked at approval.
+- **Sick leave:**
+  - reported or recorded without any free text;
+  - `certificate_received` flag only;
+  - approved immediately (no approval workflow);
+  - visible only to the person and `leave.manage`.
+- **Workflow:**
+  - employees request and cancel their own **pending** requests;
+  - admins (`leave.manage` + MFA) approve, reject (reason required), cancel or record;
+  - nobody decides their own request.
+- **Schedules:**
+  - written only through `set_work_schedule` (new version closes the previous one the day before;
+    same start date = audited correction; a version before a later one is refused);
+  - no overlapping shifts; break shorter than the shift.
+- **Termination:**
+  - requires an end date;
+  - automatically deactivates the login (→ sessions revoked, Step 4); the API also bans sign-in;
+  - archive only after termination; no deletion through the API.
+- **Owner maintenance:** `app.maintenance_cleanup` (SQL console only, transaction-local) allows
+  deleting history rows, needed for test clean-up and a future approved GDPR erasure. API users
+  never.
+
+### 19.4 Access
+| Data | Employee (own) | Admin (+MFA) | Public |
+| --- | --- | --- | --- |
+| Employee record, history, locations, schedules | read | read/write (`employees.view` / `.manage`) | – |
+| Internal notes | – | read/write | – |
+| Leave, balance | read, request, cancel pending | everything (`leave.manage`) | – |
+| Compensation | read own (`payroll.view_own`) | `payroll.view` / `.manage` | – |
+| Documents | only shared ones | everything | – |
+| Team profile | read own | write | published only, without employee id |
+
+`service_role`: still nothing. All changes audited; free-text fields (notes, reasons, document
+titles, pay amounts) are redacted in `audit.log`.
+
+### 19.5 Legal assumptions — require employer / legal confirmation ⚖
+1. **Annual leave:** set per employee and year from the contract.
+   - The statutory minimum (BUrlG: 24 working days on a 6-day week, pro rata) is **not** stored
+     as a default.
+   - Collective agreements (Friseurhandwerk) may apply. ⚖
+2. **Carry-over expiry** (BUrlG § 7 (3), BAG/ECJ: expiry only after the employer has informed and
+   asked the employee): a configurable date per year, no automatic forfeiture. ⚖
+3. **Fractions of days** (BUrlG § 5 (2) rounding): half days are supported; rounding rules are
+   not applied automatically. ⚖
+4. **Sick leave:** no diagnosis stored. The eAU is retrieved by the payroll office; only "AU
+   received" is recorded (EFZG). ⚖
+5. **Self-recorded absences:** an admin can record their own absence (`record_absence`). This is
+   needed for a single-admin salon but not two-person controlled (see D4). ⚖
+6. **Retention of personnel files** after termination: data is archived, not deleted. Periods are
+   set in the retention step. ⚖
+
+### 19.6 Execution record
+| # | Action | Result |
+| --- | --- | --- |
+| 1 | No real data | 0 users, 0 employees, 0 profiles, 0 buckets |
+| 2 | Dry run + trial with forced rollback | 162 statements OK (incl. storage buckets and policies), nothing left behind |
+| 3 | **Rollback rehearsal** (both down scripts executed, then rolled back) | first run found a bug: Supabase forbids SQL deletion of buckets → script fixed (buckets removed manually). Second run: 44 statements OK |
+| 4 | `db push` | `20261204160000_staff`, `20261204161000_staff_maintenance` |
+| 5 | pgTAP | **0005: 82/82**, regression **0001–0004: 279/279** (before and after the E2E run) → 361/361 |
+| 6 | E2E (test clock) | **144/144** (103 previous + 41 new Step-5 checks); clean-up verified |
+| 7 | lint, typecheck, normal build | green; test clock not in the build (0 files) |
+
+**New E2E checks:**
+- staff cannot create employees;
+- unknown employment type gets a German message;
+- schedule set; overlapping shifts refused;
+- vacation without entitlement refused; entitlement set;
+- request through the app; days calculated on the server (4);
+- overlap and over-balance refused;
+- staff cannot approve; super admin approves; staff cannot cancel an approved request;
+- sick leave with diagnosis refused, without details OK;
+- internal notes invisible to staff;
+- own history, employee row and schedules only;
+- no team profile published automatically;
+- all five pages render with real data (staff pages with a mobile user agent); staff are kept
+  out of the admin directory;
+- private storage:
+  - staff cannot upload;
+  - unshared document unreadable;
+  - the public cannot read;
+  - readable once shared;
+  - removed again;
+- termination:
+  - old token reads nothing;
+  - refresh fails;
+  - sign-in refused;
+  - API deletion impossible;
+  - archive works.
+
+**Fixes during Step 5:**
+- **Rollback script:** bucket deletion via SQL is not allowed (found by the rehearsal).
+- **Entitlement save:** PostgREST upsert also updates the key columns, which intentionally have
+  no UPDATE grant → explicit update-or-insert. **No grant was loosened.**
+- **E2E clean-up:** cascading deletes of the immutable history → owner maintenance switch (new
+  migration, tested).
+- **Test clock:**
+  - after a network outage it exited the main process without clean-up (3 test accounts
+    remained; removed immediately and verified);
+  - now: flag + clean-up in the main process, three failed rounds before "not verifiable", one
+    retry per check and at server start;
+  - real drift still aborts immediately.
+- **Old suites 0003/0004:** cumulative grant lists scoped to their own steps (a broken `$$`
+  quote from my edit was found by the stricter runner and fixed). The runner now deletes old
+  results before each run.
+
+### 19.7 Open / not yet built in this step
+| # | Item | State |
+| --- | --- | --- |
+| O1 | **Per-user permission UI** ("Berechtigungen verwalten") | DB + RLS ready since Step 1. The Settings page "Benutzer & Rollen" is still demo. **Next step candidate** |
+| O2 | Upload UI for documents and profile photos | buckets, policies, metadata table ready; tested via the Storage API |
+| O3 | Editing UI for team profiles, multi-location assignment, location per shift | tables ready. UI uses the home location |
+| O4 | Configuration UI for employment and absence types | tables + RLS ready |
+| O5 | Warnings when shifts fall outside opening hours | closures and holidays are shown in the staff schedule; no warning in the editor yet |
+| O6 | Still demo data: overview tiles, appointments, attendance, payroll, reports, staff overview, compensation page | their own steps (6–9) |
+| O7 | Step-4 production checks still open: real e-mail delivery, browser test on real phones, auth test with an unmodified clock (e.g. CI), first super admin | unchanged |
+
+### 19.8 Proposed Step 6 — Customers & appointments
+- `customers` (+ notes, consent, anonymisation), `appointments` with price snapshot
+  (`service_price_history` id), employee assignment against schedule, leave and overlap
+  (exclusion constraint), request → confirm workflow, walk-in rule, events/history.
+- Callback form → `callback_requests` server-side (Turnstile, rate limit, `check_request`) is
+  Step 7.
+- Optional before that (small step): per-user permission UI (O1) and the document upload UI (O2).

@@ -57,19 +57,20 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
   0::bigint, 'S3 anon cannot execute any function');
 select set_eq(
   $$select p.proname::text collate "default" from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')$$,
+     where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')
+       and p.proname in ('admin_audit_feed', 'admin_revoke_sessions', 'audit_account_event', 'my_access')$$,
   $$values ('admin_audit_feed'), ('admin_revoke_sessions'), ('audit_account_event'), ('my_access')$$,
-  'S4 authenticated may call exactly these public RPCs (each checks permissions itself)');
+  'S4 the Step-1–4 RPCs are callable by authenticated (cumulative list: 0005)');
 select ok((select count(*) from information_schema.role_table_grants where grantee = 'service_role' and table_schema in ('public', 'private', 'audit')) = 0
       and (select count(*) from information_schema.column_privileges where grantee = 'service_role' and table_schema in ('public', 'private', 'audit')) = 0,
   'S5 service_role has no table or column privileges anywhere (incl. rate-limit table)');
 select set_eq(
   $$select distinct table_name::text collate "default" from information_schema.column_privileges
-     where grantee = 'anon' and table_schema = 'public'$$,
+     where grantee = 'anon' and table_schema = 'public' and table_name <> 'employee_public_profiles'$$,
   $$values ('audience_booking_rules'), ('booking_settings'), ('business_settings'), ('holiday_regions'),
            ('locations'), ('opening_exception_hours'), ('opening_exceptions'), ('opening_hours'),
            ('public_holidays'), ('walk_in_rules'), ('service_categories'), ('services'), ('service_prices')$$,
-  'S6 anon public tables unchanged by Step 4');
+  'S6 anon public tables unchanged by Step 4 (Step-5 team profiles checked in 0005)');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname in ('public', 'private', 'audit') and p.prosecdef
               and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%')),
@@ -77,6 +78,7 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
 select results_eq(
   $$select (table_name::text || ':' || privilege_type::text) collate "default" from information_schema.role_table_grants
      where grantee = 'authenticated' and table_schema = 'public'
+       and table_name in (select distinct table_name from information_schema.role_table_grants where grantee = 'authenticated' and table_schema = 'public' and table_name not in ('absence_types', 'employee_compensation', 'employee_documents', 'employee_locations', 'employee_notes', 'employee_public_profiles', 'employment_history', 'employment_types', 'leave_adjustments', 'leave_entitlements', 'leave_requests', 'schedule_exception_shifts', 'schedule_exceptions', 'work_schedule_shifts', 'work_schedules'))
      order by (table_name::text || ':' || privilege_type::text) collate "C"$$,
   $$values ('account_invitations:SELECT'), ('audience_booking_rules:SELECT'), ('booking_settings:SELECT'),
            ('business_settings:SELECT'), ('employee_services:DELETE'), ('employee_services:SELECT'),
@@ -90,7 +92,7 @@ select results_eq(
            ('service_categories:SELECT'), ('service_price_history:SELECT'),
            ('service_prices:DELETE'), ('service_prices:SELECT'), ('services:SELECT'),
            ('walk_in_rules:DELETE'), ('walk_in_rules:SELECT')$$,
-  'S8 authenticated table privileges unchanged (cumulative allow-list)');
+  'S8 authenticated table privileges on Step-1–4 tables unchanged (cumulative: 0005)');
 select ok(not has_schema_privilege('service_role', 'private', 'usage') and not has_schema_privilege('anon', 'private', 'usage'),
   'S9 rate-limit table unreachable: no private-schema usage for service_role/anon');
 

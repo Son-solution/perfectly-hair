@@ -31,6 +31,21 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
   - optional: shorter JWT expiry.
 - [ ] First super admin via `supabase/bootstrap/first-super-admin.md` (needs the owner's e-mail + an authenticator app)
 - [ ] Manual test of sign-in, MFA and logout on a real iPhone and Android phone
+- [ ] Authentication test with an unmodified system clock (e.g. GitHub Actions or another machine). The dev PC's clock is VPN-controlled
+- [ ] Employee data (Step 5): enter real employees only after go-live approval. Per person:
+  - employment type, contract hours and annual entitlement per year (from the employment contract);
+  - schedule.
+- [ ] Legal confirmation of the leave assumptions (docs/PHASE_5B_ARCHITECTURE.md §19.5):
+  - collective agreement;
+  - carry-over and expiry;
+  - half days;
+  - self-recorded absences of the owner.
+- [ ] Open UI from Step 5:
+  - per-user permissions;
+  - document and photo upload;
+  - team profile editing;
+  - multi-location;
+  - type configuration.
 
 ## C. Technical — Phase 5B (Supabase + Auth)
 - [ ] Database migrations, Row Level Security, server-side role checks (docs/DATABASE.md, docs/DASHBOARDS.md §5)
