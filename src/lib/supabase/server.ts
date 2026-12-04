@@ -2,6 +2,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { getSupabasePublicEnv } from "@/lib/env";
+import { authCookieOptions } from "./cookies";
 
 /**
  * Server client for Server Components, Server Actions and Route Handlers.
@@ -12,6 +13,7 @@ export async function createSupabaseServerClient() {
   const cookieStore = await cookies();
 
   return createServerClient(url, key, {
+    cookieOptions: authCookieOptions,
     cookies: {
       getAll() {
         return cookieStore.getAll();
@@ -23,7 +25,7 @@ export async function createSupabaseServerClient() {
           }
         } catch {
           // Called from a Server Component: cookies are read-only there.
-          // The proxy (Phase 2) refreshes the session instead.
+          // src/proxy.ts refreshes the session for every auth/dashboard request instead.
         }
       },
     },

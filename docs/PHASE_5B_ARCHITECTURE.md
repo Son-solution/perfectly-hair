@@ -1153,3 +1153,236 @@ Fixes during Step 3:
   creates a real (temporary) auth user.
 - Dashboards keep showing demo data until their data steps; the preview gate is removed only
   after all routes are protected.
+
+> Implemented in §18.
+
+---
+
+## 18. Step 4 — Authentication, authorization, account lifecycle (APPLIED 2026-12-04)
+
+### 18.1 Files
+| Area | Files |
+| --- | --- |
+| Database | `supabase/migrations/20261204150000_auth.sql`, `supabase/tests/0004_auth.test.sql` (46), `supabase/rollback/20261204150000_auth.down.sql` |
+| Session plumbing | `src/lib/supabase/{cookies,proxy,route}.ts`, `src/lib/supabase/server.ts` (cookie options), `src/proxy.ts` (calls the session refresh outside demo mode; demo gate unchanged) |
+| Auth core | `src/features/auth/{config,session,guards,redirect,http,rate-limit,password}.ts` |
+| Routes | `/anmelden` (login), `/anmelden/login` (POST), `/anmelden/vergessen` (+ `/senden`), `/anmelden/passwort` (+ `/speichern`), `/anmelden/mfa` (+ `/einrichten`, `/pruefen`), `/auth/confirm`, `/abmelden`, `/api/konten/[aktion]` |
+| UI | `src/app/anmelden/layout.tsx`, `src/components/auth/{ui,MfaPanel}.tsx`, `src/components/dashboard/DashboardLoading.tsx`. The Shell shows the real account + "Abmelden" when signed in. Admin/staff layouts guard inside `<Suspense>` |
+| Tests/tools | `supabase/scripts/e2e-auth.mjs` (103 checks), `supabase/scripts/test-clock.mjs` (test-only clock), `supabase/bootstrap/first-super-admin.md` |
+
+### 18.2 Authentication
+- **Session:** `@supabase/ssr` cookies. HttpOnly (page scripts cannot read tokens), SameSite=Lax,
+  Secure in production.
+  - `src/proxy.ts` refreshes the session **only** on auth and dashboard paths. Public pages are
+    untouched.
+  - Auth responses send `Cache-Control: private, no-store` and `X-Robots-Tag: noindex`.
+- **Pages:** sign-in, logout, password reset and password setup are plain HTML forms posting to
+  Route Handlers. They work without JavaScript, which is robust on mobile. Only the MFA
+  enrolment (QR code) uses JavaScript.
+- **Invitation acceptance:** `/auth/confirm?token_hash=…&type=invite|recovery` verifies the
+  one-time token server-side. Single use. Expired, used or manipulated links get a generic
+  message.
+- **MFA:** TOTP via Supabase Auth.
+  - Enrolment shows QR code, a manual key and an `otpauth://` link for phones.
+  - A backup factor can only be added from an aal2 session.
+  - Verification upgrades the session to aal2.
+- **Passwords:** never stored or logged by the app.
+  - Minimum 10, maximum 72 characters.
+  - Must not contain the e-mail name; at least 5 distinct characters.
+  - Hashing happens in Supabase Auth.
+- **Generic errors:** unknown e-mail, wrong password, banned or deactivated account all produce
+  "E-Mail-Adresse oder Passwort ist nicht korrekt." The password reset always answers neutrally.
+- **Rate limits** (Postgres, HMAC keys, fail closed):
+
+  | Action | Limit |
+  | --- | --- |
+  | Login | 30 per 15 min per IP, 10 per 15 min per e-mail |
+  | Password reset | 10 per hour per IP, 3 per hour per e-mail |
+  | Invitation link | 20 per 15 min per IP |
+  | MFA verification | 8 per 15 min per user |
+  | MFA enrolment | 10 per hour per user |
+  | Password setting | 10 per hour per user |
+  | Account actions | 60 per hour per admin |
+
+- **Open redirects:** `safeNext()` accepts only same-site paths under `/admin`, `/staff`,
+  `/anmelden/passwort` or `/anmelden/mfa`, and only if the account may open them. This
+  prevents loops such as staff → /admin.
+- **CSRF:** SameSite=Lax cookies + Origin check on every POST handler.
+- **Redirect loops:** `/anmelden` redirects only accounts **with** access. Signed-in accounts
+  without access see "kein Zugang" + Abmelden.
+
+### 18.3 Authorization
+- **Data access layer:**
+  - `getAuthContext()` (pages/layouts) and `loadAuthContext()` (route handlers) verify the JWT
+    with `getClaims()` and load `public.my_access()` from Postgres **on every request**.
+  - `connection()` keeps auth decisions out of prerendering and runtime prefetch.
+- **Pages:** `requireArea("admin" | "staff")` covers no session, no or deactivated profile, MFA
+  missing and wrong area.
+- **Route handlers:** `requireApi` / `requirePermission` / `requireMfa`. Permissions come from
+  the database (role defaults + overrides, MFA-aware). The UI and proxy are never the boundary.
+- **MFA is mandatory** for admin and super_admin, and for anyone holding a sensitive per-user
+  grant (`my_access.mfa_required`). This is enforced in Postgres (Step 1) and in the app.
+- **Escalation:** role changes are possible only through the Step-1 guards (super admin, never
+  your own role). The API cannot touch admin accounts without super-admin rights.
+
+### 18.4 Account lifecycle (`/api/konten/[aktion]`, JSON POST)
+| Action | Checks | Database part (acting user's session) | Auth Admin API (secret key, afterwards) | Failure handling |
+| --- | --- | --- | --- | --- |
+| `einladen` | `employees.manage` + MFA. Admin roles also need `roles.manage` | employee (optional) + invitation row (unique open invitation per e-mail; expired ones auto-revoked) | `inviteUserByEmail` (in the E2E test: `generateLink`, test-only) | invitation revoked + `invite_failed` audited. Profile not linked → auth user deleted again |
+| `sperren` / `entsperren` | `employees.manage` + MFA, not yourself | `profiles.is_active` (guards: admins cannot touch admins, last super admin protected) → **trigger deletes all sessions/refresh tokens** | ban (`876000h`) / unban | DB block is already effective. A ban error → warning + `ban_failed` audited |
+| `mfa-zuruecksetzen` | `roles.manage` + MFA, not yourself | `admin_revoke_sessions()` re-checks `roles.manage` + MFA in Postgres | delete all factors | audited `mfa_reset` |
+| `einladung-zurueckziehen` | `employees.manage` + MFA (admin targets: `roles.manage`) | profile lookup | delete the auth user, only if never signed in or confirmed | accepted invitation → 409 (suspend instead) |
+
+- Every action is audited: table triggers + `audit_account_event`.
+- **Access tokens issued before a suspension** stay cryptographically valid until they expire
+  (Supabase default 1 h). They **return no data**: every app request and every RLS policy
+  re-checks `profiles.is_active`. Refresh tokens are deleted immediately, so no renewal is
+  possible. Optional hardening: reduce the JWT expiry in the dashboard.
+- Logout (scope "local") revokes that session's refresh token. The access token of that browser
+  stays valid until expiry (standard JWT behaviour), but the cookie is deleted.
+- **Not yet wired into the dashboard UI.** The existing "Mitarbeiter hinzufügen" / "Zugang"
+  cards still operate on demo employees. They are connected to these endpoints in the
+  employee-data step, when real employees replace the demo data.
+
+### 18.5 Database (migration 20261204150000_auth)
+- `public.my_access()` (authenticated): role, employee, aal, `mfa_required`, effective
+  permissions.
+- `public.auth_rate_limit_hit()` (**service_role only**: the one database function the secret
+  key may execute; no table grants anywhere). Table `private.auth_rate_limits` stores HMAC hashes
+  only.
+- Trigger `profiles_revoke_sessions`: deactivation deletes `auth.sessions` (refresh tokens
+  cascade).
+- `public.admin_revoke_sessions()` (roles.manage + MFA, not self, audited).
+- `public.audit_account_event()`:
+  - action allow-list;
+  - self events only about yourself;
+  - admin events need permission + MFA.
+- `private.guard_profiles` gains an **owner-only maintenance switch**: transaction-local GUC
+  `app.maintenance_allow_last_super_admin`, ignored for API roles, audited. It is needed so
+  bootstrap/test accounts can be removed from the SQL console. API users can never remove the
+  last super admin.
+
+### 18.6 Supabase dashboard settings needed before real invitations (owner/developer)
+1. Sign-up disabled. ✅ Done.
+2. **Custom SMTP (Resend).** The built-in mailer only delivers to organisation members and is
+   heavily rate limited.
+3. **E-mail templates:**
+   - Invite: `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=invite`
+   - Reset: `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery`
+   - German texts, for example:
+     - Subject: "Ihr Zugang zu Perfectly Hair" / "Passwort zurücksetzen";
+     - Body: "Sie wurden eingeladen … Link ist 24 Stunden gültig".
+4. **URL configuration:** Site URL = production domain. Redirect URLs = domain +
+   `http://localhost:3000`.
+5. **Auth security:**
+   - MFA TOTP on;
+   - minimum password length 10;
+   - leaked-password protection (if the plan allows);
+   - "Secure password change" on;
+   - optional: JWT expiry 15–30 min.
+6. Environment variables: none new. `AUTH_TEST_LINK_DELIVERY` and `E2E_TEST_CLOCK` must
+   **never** be set outside the local test.
+
+### 18.7 Testing and the test clock
+**Why a test clock:** the development PC's Windows clock is controlled by a VPN.
+- Measured: once +2 h 59 min, later +7 s.
+- Because of this, local processes treated freshly issued 1-hour tokens as expired.
+- The Windows clock must not be changed.
+
+**`supabase/scripts/test-clock.mjs`** (loaded only with `node --import`, only in the test
+processes):
+- server time from Supabase over HTTPS (TLS verified);
+- latency-bounded interval intersection (RTT > 1.5 s rejected, uncertainty must be ≤ 1.5 s;
+  measured ±121–227 ms);
+- anchored to the **monotonic** `process.hrtime`, so Windows clock jumps do not affect it;
+- `Date` replaced only in those processes;
+- re-verification every 30 s and before every test section; drift > 2 s → abort + clean-up;
+- inherited by child processes (`NODE_OPTIONS`) and worker threads (`execArgv` + Worker hook);
+  marker files prove coverage;
+- refuses to load without `E2E_TEST_CLOCK=1`, on Vercel, or for a non-localhost site URL;
+- not part of any build (verified by scanning `.next`: 0 hits).
+
+| Test set | Clock used | Result |
+| --- | --- | --- |
+| pgTAP 0001–0004 (279 tests), before the accounts **and** again after their removal | Postgres server clock (local clock not involved) | 66 + 87 + 80 + 46 = **279/279** both times |
+| REST checks inside the E2E (tokens validated by Supabase) | Supabase server clock | part of the 103 |
+| E2E app + script (103 checks) | **corrected test clock** in the local test processes | **103/103** |
+| `safeNext` unit checks (part of the 103) | no clock involved | 9/9 |
+
+**E2E coverage:**
+- bootstrap of a super admin (test account);
+- invitation acceptance, single-use links, password rules, MFA enrolment;
+- wrong codes rejected, aal2 upgrade;
+- staff/admin/super-admin access per area;
+- real REST requests with each user's own JWT (own row only, no escalation, no history, no
+  forged audit events);
+- CSRF (no Origin / foreign Origin);
+- duplicate invitations;
+- an admin cannot invite admins, suspend the super admin, suspend themselves or reset MFA;
+- generic errors (no enumeration), open-redirect attempts, rate limit;
+- logout revokes the refresh token;
+- suspension:
+  - old access token reads nothing;
+  - refresh fails;
+  - dashboard closed;
+  - no redirect loop;
+  - sign-in refused;
+  - reactivation works;
+- MFA reset revokes sessions and forces re-enrolment;
+- invitation withdrawal;
+- **expired token rejected** (probe server with the test clock +2 h, unusable refresh token);
+- forged `aal2` and `service_role` claims rejected by PostgREST;
+- tampered cookie rejected by the app;
+- unauthenticated API → 401;
+- no render errors in the server log;
+- clean-up verified (0 users, identities, sessions, refresh tokens, factors, profiles,
+  employees, invitations, overrides, rate-limit rows).
+
+**Expected test-related records that remain (immutable / Supabase-managed):**
+- `audit.log` entries of the two E2E runs. Actors and targets are deleted test UUIDs; e-mail
+  and phone values are redacted. Totals over both runs:
+
+  | Action | Count |
+  | --- | --- |
+  | insert | 27 |
+  | update | 26 |
+  | delete | 16 |
+  | invite_sent | 6 |
+  | password_set | 6 |
+  | mfa_enrolled | 4 |
+  | account_suspended | 2 |
+  | account_reactivated | 2 |
+  | mfa_reset | 2 |
+  | sessions_revoked | 2 |
+  | invite_withdrawn | 2 |
+
+- 5 audit rows from the first, aborted run (clock problem).
+- Supabase's own `auth.audit_log_entries` for the `e2e-…@example.com` test addresses
+  (Supabase-managed log, left untouched).
+
+**Fix found by the E2E run:** without `connection()`, Next.js logged "unstable value
+`Date.now()` while prerendering" for signed-in requests (supabase-js checks the token expiry
+during render; Cache Components + partialPrefetching). This had nothing to do with the test
+clock. Fixed in `getAuthContext`. The E2E now fails on any such server error.
+
+### 18.8 Remaining limitations
+| # | Limitation | Mitigation |
+| --- | --- | --- |
+| L1 | Mobile and desktop **visual** checks were not automated: no browser automation available, and installing Playwright was blocked | server-side checks with a mobile user agent passed (viewport meta, forms, redirects, cookies). **Manual check on a real phone needed** (checklist in the report) |
+| L2 | Access tokens stay valid until expiry after logout or suspension | no data access after suspension (tested). Optional shorter JWT expiry |
+| L3 | Real e-mail delivery not tested (no SMTP yet). The E2E uses the test-only link delivery | before go-live: Resend + templates (§18.6), then one manual invitation to a controlled address |
+| L4 | The account UI in the dashboards still uses demo data | wired in the employee-data step |
+| L5 | Rate-limit keys use the forwarded client IP. Behind Vercel this is the visitor IP; locally all requests count as one IP | per-e-mail and per-user limits apply in addition |
+| L6 | The dev machine holds the production DB URL and secret key | before real data: separate dev/test DB, rotate both (§15.3) |
+| L7 | Earlier risks R1–R11 (§15.1) remain, especially owner/BYPASSRLS | unchanged |
+
+### 18.9 Proposed Step 5 — Employees, schedules, absences
+- Tables: `employee_public_profiles`, `employee_notes`, `work_schedules` +
+  `work_schedule_days` (versioned), `schedule_overrides`, `leave_requests` (urlaub / krank /
+  sonstiges …, no diagnosis), `leave_entitlements`.
+- RLS: staff see their own; admins with permission + MFA see all; sick-leave details only with
+  `leave.manage`.
+- Server-side working-day calculation (holidays and closures from Step 2).
+- Wire the existing admin cards "Mitarbeiter hinzufügen" / "Zugang & Status" to
+  `/api/konten/*`.
+- Replace the employee, schedule and leave demo data in `repository.ts` (signatures unchanged).

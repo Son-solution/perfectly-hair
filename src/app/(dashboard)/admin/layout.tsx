@@ -1,4 +1,8 @@
+import { Suspense } from "react";
 import { DashboardShell } from "@/components/dashboard/Shell";
+import { DashboardLoading } from "@/components/dashboard/DashboardLoading";
+import { requireArea } from "@/features/auth/guards";
+import { ROLE_LABEL } from "@/features/dashboard/domain";
 import { demoReady } from "@/features/demo/config";
 import type { NotificationItem } from "@/components/dashboard/NotificationCenter";
 import { fmtDate, fmtTime } from "@/features/dashboard/calc";
@@ -7,7 +11,17 @@ import {
   DEMO, listApplications, listAppointments, listAttendance, listCallbackRequests, listEmployees, listLeave,
 } from "@/features/dashboard/repository";
 
-export default async function AdminLayout({ children }: { children: React.ReactNode }) {
+/** Session check runs at request time inside <Suspense> (Cache Components) and is never cached. */
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense fallback={<DashboardLoading />}>
+      <AdminFrame>{children}</AdminFrame>
+    </Suspense>
+  );
+}
+
+async function AdminFrame({ children }: { children: React.ReactNode }) {
+  const guard = await requireArea("admin");
   const [appointments, attendance, leave, callbacks, applications, employees] = await Promise.all([
     listAppointments(), listAttendance(), listLeave(), listCallbackRequests(), listApplications(), listEmployees(),
   ]);
@@ -38,7 +52,15 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   ].sort((a, b) => b.at.localeCompare(a.at));
 
   return (
-    <DashboardShell area="admin" userName="Admin (Demo)" userRole="Admin · Vorschau" badges={badges} notifications={notifications} demo={demoReady}>
+    <DashboardShell
+      area="admin"
+      userName={guard.mode === "auth" ? guard.access.displayName ?? guard.email ?? "Konto" : "Admin (Demo)"}
+      userRole={guard.mode === "auth" ? ROLE_LABEL[guard.access.role] : "Admin · Vorschau"}
+      badges={badges}
+      notifications={notifications}
+      demo={demoReady}
+      auth={guard.mode === "auth"}
+    >
       {children}
     </DashboardShell>
   );

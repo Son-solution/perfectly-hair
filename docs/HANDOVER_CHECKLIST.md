@@ -23,6 +23,14 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 - [ ] Resend account + API key (e-mail sending)
 - [ ] Domain + DNS records (website and e-mail sender: SPF / DKIM)
 - [ ] Vercel production environment variables (Supabase, Resend, `NEXT_PUBLIC_SITE_URL`)
+- [ ] Supabase Auth settings before the first real invitation (docs/PHASE_5B_ARCHITECTURE.md §18.6):
+  - custom SMTP (Resend);
+  - e-mail templates with the `token_hash` link, German texts;
+  - Site URL + redirect URLs;
+  - minimum password length 10, leaked-password protection, "Secure password change";
+  - optional: shorter JWT expiry.
+- [ ] First super admin via `supabase/bootstrap/first-super-admin.md` (needs the owner's e-mail + an authenticator app)
+- [ ] Manual test of sign-in, MFA and logout on a real iPhone and Android phone
 
 ## C. Technical — Phase 5B (Supabase + Auth)
 - [ ] Database migrations, Row Level Security, server-side role checks (docs/DATABASE.md, docs/DASHBOARDS.md §5)

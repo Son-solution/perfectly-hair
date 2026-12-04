@@ -1,11 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { DEMO_COOKIE, demoConfig, demoMode } from "@/features/demo/config";
 import { verifySessionToken } from "@/features/demo/session";
+import { isSupabaseConfigured } from "@/lib/env";
+import { isAuthPath, updateSession } from "@/lib/supabase/proxy";
 
 /**
- * Proxy (Next.js 16). Only does something in the protected client-demo deployment
- * (DEMO_ENVIRONMENT=client-demo). In every other environment — including production — it
- * returns immediately and changes nothing.
+ * Proxy (Next.js 16).
+ *
+ * 1. Protected client-demo deployment (DEMO_ENVIRONMENT=client-demo): password gate below,
+ *    unchanged. Supabase Auth is not used there.
+ * 2. Everywhere else: Supabase session refresh + redirect to /anmelden, ONLY for auth and
+ *    dashboard paths (src/lib/supabase/proxy.ts). Public pages pass through untouched.
+ *    Without Supabase configuration nothing happens (the dashboard preview gate still
+ *    applies).
  *
  * Demo behaviour:
  *  - every response gets `X-Robots-Tag: noindex, nofollow, noarchive`
@@ -15,8 +22,11 @@ import { verifySessionToken } from "@/features/demo/session";
 const PUBLIC_PATHS = new Set(["/demo-zugang", "/demo-zugang/login", "/robots.txt", "/icon.svg", "/favicon.ico"]);
 const NOINDEX = "noindex, nofollow, noarchive";
 
-export function proxy(request: NextRequest) {
-  if (!demoMode) return NextResponse.next();
+export async function proxy(request: NextRequest) {
+  if (!demoMode) {
+    if (isSupabaseConfigured() && isAuthPath(request.nextUrl.pathname)) return updateSession(request);
+    return NextResponse.next();
+  }
 
   const cfg = demoConfig();
   if (!cfg.valid) {

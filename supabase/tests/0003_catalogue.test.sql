@@ -61,7 +61,7 @@ select ok((select count(*) from information_schema.role_table_grants where grant
   'S6 service_role (secret key) still has no privileges in public');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname in ('public', 'private', 'audit')
-              and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('service_role', p.oid, 'execute'))),
+              and (has_function_privilege('anon', p.oid, 'execute') or (has_function_privilege('service_role', p.oid, 'execute') and p.proname <> 'auth_rate_limit_hit'))),  -- Step-4 allow-list (0004)
   0::bigint, 'S7 anon and service_role cannot execute any function in public/private/audit');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname in ('public', 'private', 'audit') and p.prosecdef

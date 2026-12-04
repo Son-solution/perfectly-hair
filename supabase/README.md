@@ -23,6 +23,10 @@ used. Instead:
 | schema snapshot | catalog snapshot via `db query --read-only` (see `snapshots/`) |
 | migration trial | wrap the migration in `begin; … rollback;`, build it with `build-remote-test.mjs`, run it with `db query --yes` → executes everything, rolls back |
 | catalogue check | `db query --read-only -o json -f supabase/scripts/verify-catalogue.sql > db.json` then `node supabase/scripts/verify-catalogue.mjs db.json` |
+| auth end-to-end | `DASHBOARD_PREVIEW=local npm run build`, then `E2E_TEST_CLOCK=1 SUPABASE_CLI_BIN=<supabase.exe> node --env-file=.env.local --import ./supabase/scripts/test-clock.mjs supabase/scripts/e2e-auth.mjs`. It creates temporary `e2e-…@example.com` accounts, always cleans up, and runs only while the database has no users. Afterwards run a normal `npm run build` again |
+
+The test clock (`scripts/test-clock.mjs`) corrects the time **only inside the test processes**,
+because the dev PC's Windows clock is VPN-controlled. See docs/PHASE_5B_ARCHITECTURE.md §18.7.
 
 Every new test suite contains the **cumulative** grant allow-list (anon tables, authenticated
 table privileges). Older suites keep their checks scoped to their own tables.

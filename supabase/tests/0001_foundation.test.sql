@@ -91,9 +91,11 @@ select is(
   (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in ('public', 'private', 'audit') and has_function_privilege('anon', p.oid, 'execute')),
   0::bigint, 'A8 anon cannot execute any function in public/private/audit');
+-- auth_rate_limit_hit is the only service_role function, allow-listed in Step 4 (checked in 0004).
 select is(
   (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute')),
+    where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute')
+      and p.proname <> 'auth_rate_limit_hit'),
   0::bigint, 'A9 service_role cannot execute any function in public/private/audit');
 
 select ok(not has_schema_privilege('authenticated', 'audit', 'usage')

@@ -87,7 +87,7 @@ function writePref(key: string, value: string) {
 /* ------------------------------------------------------------------ shell */
 
 export function DashboardShell({
-  area, userName, userRole, badges = {}, notifications, demo = false, children,
+  area, userName, userRole, badges = {}, notifications, demo = false, auth = false, children,
 }: {
   area: "admin" | "staff";
   userName: string;
@@ -96,6 +96,8 @@ export function DashboardShell({
   notifications?: NotificationItem[];
   /** Protected client demo: shows "Kundenvorschau" + logout. */
   demo?: boolean;
+  /** Signed in with Supabase Auth: shows the real account + logout. */
+  auth?: boolean;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -206,7 +208,7 @@ export function DashboardShell({
             <Icon name="menu" />
           </button>
           <span className="hidden rounded-full border border-dashed border-dash-muted px-2.5 py-0.5 text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-dash-muted sm:inline">
-            {demo ? "Kundenvorschau · Demodaten" : "Lokale Vorschau · keine Anmeldung"}
+            {demo ? "Kundenvorschau · Demodaten" : auth ? "Angemeldet · Demodaten" : "Lokale Vorschau · keine Anmeldung"}
           </span>
           <div className="ml-auto flex items-center gap-1 md:gap-2">
             {area === "admin" && (
@@ -230,8 +232,8 @@ export function DashboardShell({
             >
               <Icon name={theme === "dark" ? "sun" : "moon"} />
             </button>
-            {demo && (
-              <form method="post" action="/demo-zugang/logout">
+            {(demo || auth) && (
+              <form method="post" action={demo ? "/demo-zugang/logout" : "/abmelden"}>
                 <button type="submit" className="rounded-md px-2.5 py-2 text-xs font-medium text-dash-text hover:bg-dash-subtle">Abmelden</button>
               </form>
             )}
