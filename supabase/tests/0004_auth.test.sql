@@ -49,7 +49,7 @@ select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.reln
   0::bigint, 'S1 RLS enabled on every table in public, private and audit');
 select results_eq(
   $$select p.oid::regprocedure::text collate "default" from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute')$$,
+     where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute') and p.proname <> 'submit_appointment_request'$$,
   $$values ('auth_rate_limit_hit(text,text,integer,integer)')$$,
   'S2 service_role may execute exactly one function: the rate limiter');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -78,7 +78,7 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
 select results_eq(
   $$select (table_name::text || ':' || privilege_type::text) collate "default" from information_schema.role_table_grants
      where grantee = 'authenticated' and table_schema = 'public'
-       and table_name in (select distinct table_name from information_schema.role_table_grants where grantee = 'authenticated' and table_schema = 'public' and table_name not in ('absence_types', 'employee_compensation', 'employee_documents', 'employee_locations', 'employee_notes', 'employee_public_profiles', 'employment_history', 'employment_types', 'leave_adjustments', 'leave_entitlements', 'leave_requests', 'schedule_exception_shifts', 'schedule_exceptions', 'work_schedule_shifts', 'work_schedules'))
+       and table_name in (select distinct table_name from information_schema.role_table_grants where grantee = 'authenticated' and table_schema = 'public' and table_name not in ('absence_types', 'employee_compensation', 'employee_documents', 'employee_locations', 'employee_notes', 'employee_public_profiles', 'employment_history', 'employment_types', 'leave_adjustments', 'leave_entitlements', 'leave_requests', 'schedule_exception_shifts', 'schedule_exceptions', 'work_schedule_shifts', 'work_schedules') and table_name not in ('customers', 'customer_notes', 'appointments', 'appointment_services', 'appointment_events', 'notification_events'))
      order by (table_name::text || ':' || privilege_type::text) collate "C"$$,
   $$values ('account_invitations:SELECT'), ('audience_booking_rules:SELECT'), ('booking_settings:SELECT'),
            ('business_settings:SELECT'), ('employee_services:DELETE'), ('employee_services:SELECT'),

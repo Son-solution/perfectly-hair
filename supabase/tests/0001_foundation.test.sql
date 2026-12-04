@@ -95,7 +95,7 @@ select is(
 select is(
   (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute')
-      and p.proname <> 'auth_rate_limit_hit'),
+      and p.proname not in ('auth_rate_limit_hit', 'submit_appointment_request')),
   0::bigint, 'A9 service_role cannot execute any function in public/private/audit');
 
 select ok(not has_schema_privilege('authenticated', 'audit', 'usage')

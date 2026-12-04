@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CALLBACK_MAX_DAYS_AHEAD, CALLBACK_MIN_DURATION, callbackDateIssues, callbackRequestSchema } from "@/features/forms/schemas";
 import { hoursOn, isoWeekdayOf, isWalkInOnly, type HourRow, type WalkInPolicy } from "@/lib/booking-rules";
 import { cn } from "@/lib/utils";
@@ -12,10 +12,13 @@ type Props = {
   hours: HourRow[];
   walkIn: WalkInPolicy | null;
   phone: { display: string; href: string };
+  /** Public Turnstile site key. Without it the form stays inactive (nothing is sent). */
+  turnstileSiteKey?: string | null;
 };
+type Result = null | "not-sent" | "sent" | "duplicate" | "error";
 
-type Values = { name: string; phone: string; email: string; category: string; serviceId: string; date: string; time: string; altTime: string; message: string; consent: boolean };
-const EMPTY: Values = { name: "", phone: "", email: "", category: "", serviceId: "", date: "", time: "", altTime: "", message: "", consent: false };
+type Values = { firstName: string; lastName: string; phone: string; email: string; category: string; serviceId: string; date: string; time: string; altTime: string; message: string; consent: boolean; marketing: boolean };
+const EMPTY: Values = { firstName: "", lastName: "", phone: "", email: "", category: "", serviceId: "", date: "", time: "", altTime: "", message: "", consent: false, marketing: false };
 
 function Row({ children }: { children: ReactNode }) {
   return <div className="grid gap-8 md:grid-cols-2">{children}</div>;
@@ -31,10 +34,16 @@ const fromMin = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:$
  * Validates locally and then says clearly that nothing was sent. No network request,
  * no storage, no fake success message.
  */
-export function CallbackForm({ texts, categories, services, hours, walkIn, phone }: Props) {
+export function CallbackForm({ texts, categories, services, hours, walkIn, phone, turnstileSiteKey = null }: Props) {
   const [v, setV] = useState<Values>(EMPTY);
   const [errors, setErrors] = useState<Partial<Record<keyof Values, string>>>({});
-  const [result, setResult] = useState<null | "not-sent">(null);
+  const [result, setResult] = useState<Result>(null);
+  const [serverMsg, setServerMsg] = useState<string | null>(null);
+  const [reference, setReference] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [honeypot, setHoneypot] = useState("");
+  const live = Boolean(turnstileSiteKey);
+  const turnstile = useTurnstile(turnstileSiteKey);
   const [today, setToday] = useState<string | null>(null);
   useEffect(() => { setToday(berlinToday()); }, []);
   const maxDate = today ? plusDays(today, CALLBACK_MAX_DAYS_AHEAD) : undefined;
@@ -55,7 +64,7 @@ export function CallbackForm({ texts, categories, services, hours, walkIn, phone
     return out;
   }, [open, walkInDay]);
 
-  function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!today || !maxDate) return;
     const ctx = { hours, walkIn, today, maxDate };
@@ -75,8 +84,32 @@ export function CallbackForm({ texts, categories, services, hours, walkIn, phone
       return;
     }
     setErrors({});
-    // Phase 5B: server action → validate again, rate limit, store, notify. Today: nothing is sent.
-    setResult("not-sent");
+    if (!live) { setResult("not-sent"); return; }
+    const token = turnstile.token();
+    if (!token) { setServerMsg("Bitte bestätigen Sie kurz, dass Sie kein Roboter sind."); setResult("error"); return; }
+    setSending(true);
+    try {
+      const res = await fetch("/api/anfrage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...v, turnstileToken: token, website: honeypot }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        setReference(data.reference ?? null);
+        setResult(data.duplicate ? "duplicate" : "sent");
+        setV(EMPTY);
+      } else {
+        setServerMsg(data.message ?? "Ihre Anfrage konnte nicht übermittelt werden.");
+        setResult("error");
+      }
+    } catch {
+      setServerMsg("Keine Verbindung. Bitte versuchen Sie es erneut oder rufen Sie uns an.");
+      setResult("error");
+    } finally {
+      setSending(false);
+      turnstile.reset();
+    }
   }
 
   const label = (key: keyof Values, text: string, required: boolean) => (
@@ -104,7 +137,10 @@ export function CallbackForm({ texts, categories, services, hours, walkIn, phone
 
       <form noValidate onSubmit={submit} className="space-y-10 p-6 md:p-10" aria-describedby="cb-disclaimer">
         <Row>
-          <div>{label("name", "Name", true)}<input {...ctl("name")} type="text" autoComplete="name" value={v.name} onChange={(e) => set({ name: e.target.value })} />{err("name")}</div>
+          <div>{label("firstName", "Vorname", true)}<input {...ctl("firstName")} type="text" autoComplete="given-name" value={v.firstName} onChange={(e) => set({ firstName: e.target.value })} />{err("firstName")}</div>
+          <div>{label("lastName", "Nachname", true)}<input {...ctl("lastName")} type="text" autoComplete="family-name" value={v.lastName} onChange={(e) => set({ lastName: e.target.value })} />{err("lastName")}</div>
+        </Row>
+        <Row>
           <div>{label("phone", "Telefon", true)}<input {...ctl("phone")} type="tel" autoComplete="tel" inputMode="tel" value={v.phone} onChange={(e) => set({ phone: e.target.value })} />{err("phone")}</div>
         </Row>
         <Row>
@@ -172,15 +208,42 @@ export function CallbackForm({ texts, categories, services, hours, walkIn, phone
           </label>
           {err("consent")}
         </div>
+        <div>
+          <label className="flex items-start gap-3 text-sm leading-relaxed text-graphite">
+            <input id="cb-marketing" type="checkbox" checked={v.marketing} onChange={(e) => set({ marketing: e.target.checked })} className="mt-1 h-4 w-4 shrink-0 accent-ink" />
+            <span>Optional: Ich möchte gelegentlich Neuigkeiten und Angebote des Salons erhalten. Diese Einwilligung ist freiwillig und jederzeit widerrufbar.</span>
+          </label>
+        </div>
+        {/* spam trap: invisible for people, bots fill it */}
+        <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px overflow-hidden">
+          <label htmlFor="cb-website">Website</label>
+          <input id="cb-website" name="website" tabIndex={-1} autoComplete="off" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} />
+        </div>
+        {live && <div ref={turnstile.ref} className="min-h-[65px]" />}
 
         <div className="flex flex-col gap-6 border-t border-mist pt-8 md:flex-row md:items-center md:justify-between">
           <p id="cb-disclaimer" className="max-w-md text-sm font-medium">{texts.disclaimer}</p>
-          <button type="submit" className="inline-flex min-h-12 items-center justify-center gap-3 bg-ink px-7 text-[0.8125rem] font-medium uppercase tracking-[0.2em] text-white transition-colors duration-500 hover:bg-graphite">
-            Anfrage prüfen
+          <button type="submit" disabled={sending} className="inline-flex min-h-12 items-center justify-center gap-3 bg-ink px-7 text-[0.8125rem] font-medium uppercase tracking-[0.2em] text-white transition-colors duration-500 hover:bg-graphite disabled:opacity-60">
+            {live ? (sending ? "Wird gesendet …" : "Anfrage senden") : "Anfrage prüfen"}
           </button>
         </div>
 
         <div aria-live="polite">
+          {(result === "sent" || result === "duplicate") && (
+            <div role="status" className="border border-ink p-6">
+              <p className="text-eyebrow font-medium uppercase">{result === "sent" ? "Anfrage eingegangen" : "Anfrage liegt bereits vor"}</p>
+              <p className="mt-3 leading-relaxed text-graphite">
+                {result === "sent" ? "Vielen Dank – wir haben Ihre Terminanfrage erhalten" : "Diese Anfrage hatten wir bereits erhalten"}{reference ? <> (Vorgang <strong className="text-ink">{reference}</strong>)</> : null}.
+                {" "}<strong className="text-ink">Das ist noch keine Terminbestätigung.</strong> Wir melden uns telefonisch bei Ihnen, um einen passenden Termin zu vereinbaren.
+              </p>
+            </div>
+          )}
+          {result === "error" && serverMsg && (
+            <div role="alert" className="border border-ink p-6">
+              <p className="text-eyebrow font-medium uppercase">Nicht gesendet</p>
+              <p className="mt-3 leading-relaxed text-graphite">{serverMsg} Telefonisch erreichen Sie uns unter <a href={phone.href} className="underline underline-offset-4">{phone.display}</a>.</p>
+            </div>
+          )}
           {result === "not-sent" && (
             <div role="status" className="border border-ink p-6">
               <p className="text-eyebrow font-medium uppercase">Nicht gesendet</p>
@@ -194,4 +257,27 @@ export function CallbackForm({ texts, categories, services, hours, walkIn, phone
       </form>
     </div>
   );
+}
+
+/** Cloudflare Turnstile (explicit rendering). Loaded only when a site key is configured. */
+function useTurnstile(siteKey: string | null) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const widget = useRef<string | null>(null);
+  useEffect(() => {
+    if (!siteKey || !ref.current) return;
+    type TS = { render: (el: HTMLElement, o: Record<string, unknown>) => string; reset: (id?: string) => void; getResponse: (id?: string) => string | undefined };
+    const w = window as unknown as { turnstile?: TS };
+    const mount = () => { if (w.turnstile && ref.current && !widget.current) widget.current = w.turnstile.render(ref.current, { sitekey: siteKey, language: "de", appearance: "interaction-only" }); };
+    if (w.turnstile) { mount(); return; }
+    const s = document.createElement("script");
+    s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    s.async = true;
+    s.onload = mount;
+    document.head.appendChild(s);
+  }, [siteKey]);
+  return {
+    ref,
+    token: () => (window as unknown as { turnstile?: { getResponse: (id?: string) => string | undefined } }).turnstile?.getResponse(widget.current ?? undefined) ?? null,
+    reset: () => (window as unknown as { turnstile?: { reset: (id?: string) => void } }).turnstile?.reset(widget.current ?? undefined),
+  };
 }

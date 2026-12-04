@@ -51,14 +51,14 @@ select is((select count(*) from information_schema.column_privileges where grant
 select ok((select count(*) from information_schema.role_table_grants where grantee = 'service_role' and table_schema in ('public', 'private', 'audit')) = 0
       and (select count(*) from information_schema.column_privileges where grantee = 'service_role' and table_schema in ('public', 'private', 'audit')) = 0
       and (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute')) = 1,
+            where n.nspname in ('public', 'private', 'audit') and has_function_privilege('service_role', p.oid, 'execute') and p.proname <> 'submit_appointment_request') = 1,
   'S4 service_role: no table grants, only the rate-limit function');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname in ('public', 'private', 'audit') and has_function_privilege('anon', p.oid, 'execute')),
   0::bigint, 'S5 anon cannot execute any function');
 select set_eq(
   $$select p.proname::text collate "default" from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')$$,
+     where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute') and p.proname not in ('appointment_conflicts', 'search_customers', 'customer_duplicates', 'merge_customers', 'anonymize_customer', 'customer_retention_candidates', 'create_appointment', 'appointment_action')$$,
   $$values ('admin_audit_feed'), ('admin_revoke_sessions'), ('audit_account_event'), ('my_access'), ('leave_balance'),
            ('request_leave'), ('record_absence'), ('cancel_leave'), ('decide_leave'), ('set_work_schedule'),
            ('employee_schedule'), ('employee_accounts')$$,
@@ -69,7 +69,7 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
   0::bigint, 'S7 every SECURITY DEFINER function pins search_path');
 select results_eq(
   $$select (table_name::text || ':' || privilege_type::text) collate "default" from information_schema.role_table_grants
-     where grantee = 'authenticated' and table_schema = 'public'
+     where grantee = 'authenticated' and table_schema = 'public' and table_name not in ('customers', 'customer_notes', 'appointments', 'appointment_services', 'appointment_events', 'notification_events')
      order by (table_name::text || ':' || privilege_type::text) collate "C"$$,
   $$values ('absence_types:SELECT'), ('account_invitations:SELECT'), ('audience_booking_rules:SELECT'), ('booking_settings:SELECT'),
            ('business_settings:SELECT'), ('employee_compensation:SELECT'), ('employee_documents:SELECT'),

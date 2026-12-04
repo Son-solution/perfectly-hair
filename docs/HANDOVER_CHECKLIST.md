@@ -1,7 +1,7 @@
 # Handover checklist — open items before delivery
 
 Living list of everything that must be done before the project is handed to the salon.
-Update it whenever an item is completed or a new gap appears. Last update: 2026-12-02.
+Update it whenever an item is completed or a new gap appears. Last update: 2026-12-04 (after Phase 5B Step 6).
 
 ## A. Needed from the owner
 - [ ] Impressum data: owner name, e-mail, USt-IdNr. or Kleinunternehmer status, Handwerkskammer, Betriebsnummer
@@ -11,6 +11,9 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 - [ ] Duration of every service per audience (needed for appointments and online booking)
 - [ ] Approval of all German texts
 - [ ] Cancellation policy; booking approval mode (auto / manual / hybrid)
+- [ ] May employees accept/decline their own requests (database default: yes) and cancel their own appointments (default: no)? `booking_settings.staff_may_decide_own / staff_may_cancel_own`
+- [ ] Retention period for customer data and appointment history (report-only today, docs/PHASE_5B_ARCHITECTURE.md §20.5). Needs legal confirmation
+- [ ] Wording of the optional marketing consent on the request form (currently: unchecked checkbox, salon news by e-mail/SMS, revocable anytime)
 - [ ] Retention period for job applications (proposal: 6 months after rejection). Needs legal confirmation
 - [ ] Is the salon closed on public holidays (Hessen)? Database: `locations.closed_on_public_holidays`, currently NULL = treated as closed
 - [ ] Online-booking rules (only needed if online booking is switched on later): minimum notice, maximum advance days, slot interval
@@ -40,28 +43,31 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
   - carry-over and expiry;
   - half days;
   - self-recorded absences of the owner.
-- [ ] Open UI from Step 5:
+- [ ] **Cloudflare Turnstile** (free, owner account): add the site (production domain + localhost), set `NEXT_PUBLIC_TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` in Vercel (Production), redeploy. Until then the public request form stays disabled (docs/PHASE_5B_ARCHITECTURE.md §20.4)
+- [ ] Open UI from Steps 5–6 (full list: docs/BACKLOG.md):
   - per-user permissions;
   - document and photo upload;
   - team profile editing;
   - multi-location;
-  - type configuration.
+  - type configuration;
+  - real data for the "Terminanfragen" board and overview widgets;
+  - settings toggles for staff decisions.
 
 ## C. Technical — Phase 5B (Supabase + Auth)
 - [ ] Database migrations, Row Level Security, server-side role checks (docs/DATABASE.md, docs/DASHBOARDS.md §5)
 - [ ] Real login for admin and staff (invitations, own passwords, deactivate without deleting data)
 - [ ] Replace demo data in all dashboards with real data (appointments, attendance, leave, payroll prep, customers)
 - [ ] Admin edits saved for real: Leistungen & Preise, Website, Einstellungen, booking mode
-- [ ] **Callback form ("Termin anfragen & Rückruf erhalten")** → table `callback_requests` + admin "Terminanfragen" + e-mail to the salon. Spam protection, rate limit, duplicate check, server validation
+- [x] **Request form ("Termin anfragen & Rückruf erhalten")** → `customers` + `appointments` (status requested), admin Termine → Anfragen, Turnstile, rate limit, duplicate check, server validation (Step 6). Open: e-mail to the salon (Step 10), Turnstile keys (B)
 - [ ] **Job application form (/karriere)** → table `job_applications` + CV in the **private** storage bucket `applications` + admin "Bewerbungen" + e-mail notification to the salon **without** the CV attached. Automatic deletion after the retention period
 - [ ] Notification centre with real data (Realtime)
 - [ ] Attendance with server time, no offline clocking; audit log for every admin write
-- [ ] Walk-in rule (Herren Friday/Saturday) also enforced on the server
+- [x] Walk-in rule (Herren Friday/Saturday) also enforced on the server (Steps 2 + 6, database)
 - [ ] Remove the dashboard preview gate once auth protects the routes
 
 ## D. Before go-live
 - [ ] Merge `client-demo` fixes into `main`, especially `turbopackFileSystemCacheForBuild: false` in `next.config.ts`. Without it Vercel served stale CSS and the dashboards looked white
-- [ ] Final Datenschutz text: forms, applications, hosting (Vercel), Supabase, Resend
+- [ ] Final Datenschutz text: forms (incl. Cloudflare Turnstile, legal basis Art. 6 (1) b, optional marketing consent), applications, hosting (Vercel), Supabase, Resend. Then raise `PRIVACY_NOTICE_VERSION` in `src/app/api/anfrage/route.ts`
 - [ ] Legal review of Impressum and Datenschutz
 - [ ] Test on real devices (iPhone Safari, Android Chrome), especially login and forms
 - [ ] Domain live, `NEXT_PUBLIC_SITE_URL` set, sitemap and canonical URLs correct
@@ -76,5 +82,5 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 ## Current state of the public forms
 | Form | Today | After Phase 5B |
 | --- | --- | --- |
-| Termin anfragen & Rückruf | Validates only; shows "Nicht gesendet". **Nothing is sent or stored** | Admin "Terminanfragen" + e-mail to the salon |
+| Termin anfragen & Rückruf | **Built (Step 6).** Disabled until the Turnstile keys are set; then stored as a request in Supabase, visible in Admin → Termine → Anfragen | + e-mail to the salon (Step 10) |
 | Bewerbung (/karriere) | Validates only, the CV is never read or uploaded. **Nothing is sent or stored** | Admin "Bewerbungen" + private CV storage + e-mail notice (no attachment) |

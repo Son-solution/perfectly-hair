@@ -5,7 +5,34 @@ import { DemoBanner, PageHeader } from "@/components/dashboard/ui";
 import { getBusiness } from "@/content/repository";
 import { DEMO, getServiceCatalogue, listAppointments, listCustomers, listEmployees } from "@/features/dashboard/repository";
 
-export default async function AdminAppointmentsPage() {
+import { AppointmentsLive } from "@/components/dashboard/appointments/AppointmentsLive";
+import { addDays } from "@/features/appointments/dates";
+import { authEnabled } from "@/features/auth/config";
+import { getAuthContext } from "@/features/auth/session";
+import { listAppointmentsLive } from "@/features/appointments/repository";
+import { requestNow, salonToday } from "@/features/staff/time";
+
+const HEADER = { eyebrow: "Betrieb", title: "Termine", description: "Anfragen bestätigen oder ablehnen, telefonische Termine und Laufkundschaft erfassen, Mitarbeiter zuweisen." };
+
+/** Real appointments (Supabase Auth active). ?datum=YYYY-MM-DD selects the day/week/month. */
+async function LiveAppointments({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const ctx = await getAuthContext();
+  const perms = ctx.enabled && ctx.access ? ctx.access.permissions : [];
+  const today = salonToday();
+  const sp = await searchParams;
+  const raw = Array.isArray(sp.datum) ? sp.datum[0] : sp.datum;
+  const anchor = raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : today;
+  const data = await listAppointmentsLive(addDays(`${anchor.slice(0, 7)}-01`, -7), addDays(`${anchor.slice(0, 7)}-01`, 45));
+  return (
+    <>
+      <PageHeader {...HEADER} />
+      <AppointmentsLive {...data} today={today} anchor={anchor} canCustomers={perms.includes("customers.view")} now={requestNow()} />
+    </>
+  );
+}
+
+export default async function AdminAppointmentsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  if (authEnabled()) return <LiveAppointments searchParams={searchParams} />;
   const [appointments, employees, customers, catalogue, business] = await Promise.all([
     listAppointments(), listEmployees(), listCustomers(), getServiceCatalogue(), getBusiness(),
   ]);

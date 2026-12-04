@@ -20,7 +20,8 @@ export const CALLBACK_MIN_DURATION = 30;
 /** "Termin anfragen & Rückruf erhalten". `today` is passed in so the server uses server time. */
 export function callbackRequestSchema(ctx: { hours: HourRow[]; walkIn: WalkInPolicy | null; today: string; maxDate: string }) {
   return z.object({
-    name: z.string().trim().min(2, "Bitte geben Sie Ihren Namen an.").max(80),
+    firstName: z.string().trim().min(1, "Bitte geben Sie Ihren Vornamen an.").max(60),
+    lastName: z.string().trim().min(1, "Bitte geben Sie Ihren Nachnamen an.").max(60),
     phone,
     email: optionalEmail,
     category: z.enum(["herren", "damen", "kinder"], { error: "Bitte wählen Sie einen Bereich." }),
@@ -30,6 +31,8 @@ export function callbackRequestSchema(ctx: { hours: HourRow[]; walkIn: WalkInPol
     altTime: z.union([z.literal(""), z.string().regex(/^\d{2}:\d{2}$/)]),
     message: z.string().trim().max(500, "Maximal 500 Zeichen."),
     consent,
+    /** Optional, unchecked by default — never required for a request. */
+    marketing: z.boolean().optional(),
   }).superRefine((v, c) => {
     for (const issue of callbackDateIssues(v, ctx)) c.addIssue({ code: "custom", path: [issue.path], message: issue.message });
   });

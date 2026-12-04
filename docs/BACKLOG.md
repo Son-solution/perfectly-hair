@@ -3,7 +3,7 @@
 Living list. Every feature that was deferred, prepared without UI, or is still running on demo
 data. Ordered by phase; items move to "done" only after implementation + tests.
 
-Last update: 2026-12-04 (after Step 5).
+Last update: 2026-12-04 (after Step 6).
 
 ## A. Final dashboard integration phase (deferred by owner decision 2026-12-04)
 | # | Feature | Prepared in | State |
@@ -19,6 +19,12 @@ Last update: 2026-12-04 (after Step 5).
 | A9 | Settings UI for salon data, hours, exceptions, holidays, booking/walk-in rules, booking mode switch | Step 2 tables | Settings page still demo (read-only from content files) |
 | A10 | Services & prices editor saving to the database | Step 3 tables | editor validates only, saves nothing |
 | A11 | Website reads business data, hours, services, prices from the database (content repository switch) | Steps 2–3 | website still reads `src/content/data/*` |
+| A12 | "Terminanfragen" board (`/admin/callbacks`) on real data, merged with Termine → Anfragen | Step 6 | demo; requests live under Termine |
+| A13 | Staff overview widgets (pending requests, next appointment) and admin overview tiles on real data | Step 6 | demo |
+| A14 | Location filter / multi-location in the appointment UI | Step 6 (data model ready) | single location |
+| A15 | Settings toggles "Mitarbeiter dürfen eigene Anfragen annehmen / Termine stornieren" saving to `booking_settings` | Step 6 | columns ready, settings UI demo |
+| A16 | Positioned breaks (start time) so appointments can be checked against breaks | Step 5/6 | breaks are minutes only |
+| A17 | Service durations per audience maintained in the catalogue (needed for online slot booking) | Step 3 | all NULL, admin enters duration on confirmation |
 
 ## B. Later implementation steps (planned)
 | # | Feature | Step |
@@ -42,6 +48,8 @@ Last update: 2026-12-04 (after Step 5).
 | C6 | Supabase Pro + PITR, backup/restore drill (§13) |
 | C7 | Legal confirmations: leave rules (§19.5), retention periods (§6/§11.7), Datenschutz texts |
 | C8 | Vercel production environment variables; never set test variables there |
+| C9 | Cloudflare Turnstile site + keys (`NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`); public request form stays disabled until then |
+| C10 | Datenschutz text for appointment requests (Turnstile, data, legal basis Art. 6 (1) b, optional marketing consent) |
 
 ## Done
-- Steps 1–5 (see docs/PHASE_5B_ARCHITECTURE.md §14–19).
+- Steps 1–6 (see docs/PHASE_5B_ARCHITECTURE.md §14–20).

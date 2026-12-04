@@ -261,6 +261,7 @@ export async function SectionRenderer({ page }: { page: Page }) {
                 hours={business.hours}
                 walkIn={business.walkIn}
                 phone={chrome.phone}
+                turnstileSiteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || null}
               />
             </div>
           </section>,

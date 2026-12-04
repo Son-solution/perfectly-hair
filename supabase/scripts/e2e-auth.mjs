@@ -65,7 +65,9 @@ function sql(query) {
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (err += d));
     p.on("close", (code) => {
-      const mask = (s) => s.split(DB_URL).join("***");
+      const u = new URL(DB_URL);
+      const mask = (s) => [DB_URL, u.password, decodeURIComponent(u.password), u.username, u.hostname].filter((x) => x && x.length > 3)
+        .reduce((acc, x) => acc.split(x).join("***"), s);
       if (code !== 0) return reject(new Error(mask(err || out).slice(0, 400)));
       try { const j = JSON.parse(out.slice(out.indexOf("{"))); resolve(j.rows ?? j); } catch { resolve([]); }
     });
@@ -197,7 +199,8 @@ async function clockCheckOnce(label) {
 /* ------------------------------------------------------------------ app servers (test clock) */
 const servers = [];
 const renderErrors = []; // Next.js render/prerender errors seen in server logs
-async function startApp(port, extraSkewMs = 0) {
+const TURNSTILE_TEST_PASS = "1x0000000000000000000000000000000AA"; // Cloudflare's documented always-pass TEST secret
+async function startApp(port, extraSkewMs = 0, extraEnv = { TURNSTILE_SECRET_KEY: TURNSTILE_TEST_PASS }) {
   const base = `http://localhost:${port}`;
   const child = spawn(process.execPath, ["--import", CLOCK_URL, "node_modules/next/dist/bin/next", "start", "-p", String(port)], {
     env: {
@@ -205,6 +208,7 @@ async function startApp(port, extraSkewMs = 0) {
       NODE_OPTIONS: `--import=${CLOCK_URL}`, // any child process inherits the test clock
       E2E_TEST_CLOCK_EXTRA_SKEW_MS: String(extraSkewMs),
       AUTH_TEST_LINK_DELIVERY: "1", DASHBOARD_PREVIEW: "local", PORT: String(port),
+      TURNSTILE_SECRET_KEY: "", ...extraEnv,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -283,11 +287,17 @@ async function login(email, password, { weiter = "", ua } = {}) {
 }
 
 const ids = {};
+const runInfo = { startedAt: null, bookingMode: null };
 async function main() {
   section("Pre-flight");
   const { data: users } = await admin.auth.admin.listUsers({ perPage: 10 });
   if ((users?.users ?? []).length) throw new Error("ABORT: auth users exist – this test only runs on an empty database");
   check("database has no auth users before the test", true);
+  const pre = await sqlRetry(`select (select count(*) from public.customers)::int c, (select count(*) from public.appointments)::int a,
+    (select mode::text from public.booking_settings limit 1) mode, now()::text started`);
+  if (pre[0]?.c !== 0 || pre[0]?.a !== 0) throw new Error("ABORT: customers or appointments exist – this test only runs on an empty database");
+  runInfo.startedAt = pre[0].started; runInfo.bookingMode = pre[0].mode;
+  check("database has no customers or appointments before the test", true);
   for (const [value, expect] of [["/admin", "/admin"], ["/staff/leave?x=1", "/staff/leave?x=1"], ["https://evil.example", "F"], ["//evil.example", "F"], ["/\\evil.example", "F"], ["/%2F%2Fevil.example", "F"], ["/anmelden", "F"], ["javascript:alert(1)", "F"], ["/admin/../../evil", "/evil".startsWith("/admin") ? "x" : "F"]]) {
     check(`safeNext(${JSON.stringify(value)}) is safe`, safeNext(value, "F") === expect, safeNext(value, "F"));
   }
@@ -580,6 +590,81 @@ async function main() {
   const rm = await asUser(saTok).storage.from("hr-documents").remove([path]);
   check("test document removed again", !rm.error && rm.data?.length === 1, rm.error?.message);
 
+  section("Step 6: customers, appointment requests, booking");
+  await assertClock("step 6");
+  const T = (a) => `/api/termine/${a}`;
+  const lst = await post(sa.jar, P("leistungen"), { json: { id: staffEmp, serviceIds: ["faerben", "haarschnitt"] } });
+  check("staff qualified for Färben + Haarschnitt", lst.status === 200, String(lst.status));
+  const reqBody = (o = {}) => ({ firstName: "E2E", lastName: `Kundin${RUN}`, phone: "0611 9000001", email: "", category: "damen", serviceId: "faerben",
+    date: "2027-01-20", time: "10:00", altTime: "", message: "E2E Anfrage", consent: true, marketing: false, turnstileToken: "XXXX.DUMMY.TOKEN.XXXX", website: "", ...o });
+  const pub1 = await post(new Jar(), "/api/anfrage", { json: reqBody() });
+  check("public request accepted (Turnstile test key) → request, not a confirmation", pub1.status === 200 && pub1.data?.reference && !pub1.data?.duplicate, `${pub1.status} ${pub1.data?.message ?? ""}`);
+  const pub2 = await post(new Jar(), "/api/anfrage", { json: reqBody({ time: "11:00" }) });
+  check("duplicate submission is recognised", pub2.status === 200 && pub2.data?.duplicate && pub2.data?.reference === pub1.data?.reference, JSON.stringify(pub2.data));
+  const pubHerr = await post(new Jar(), "/api/anfrage", { json: reqBody({ category: "herren", serviceId: "haarschnitt", date: "2027-01-22", phone: "0611 9000002", lastName: `Herr${RUN}` }) });
+  check("Herren on Friday: request refused (walk-in only)", pubHerr.status === 409 && /ohne Anmeldung/.test(pubHerr.data?.message ?? ""), `${pubHerr.status} ${pubHerr.data?.message}`);
+  const pubHoney = await post(new Jar(), "/api/anfrage", { json: reqBody({ website: "http://spam.example", phone: "0611 9000003", lastName: `Bot${RUN}` }) });
+  const pubNoOrigin = await post(new Jar(), "/api/anfrage", { json: reqBody(), origin: "https://evil.example" });
+  check("spam trap (honeypot) answers neutrally, stores nothing", pubHoney.status === 200 && !pubHoney.data?.reference);
+  check("foreign Origin refused", pubNoOrigin.status === 403, String(pubNoOrigin.status));
+  const saTok6 = sa.jar.session().access_token;
+  const bs = await rest(saTok6, "booking_settings?select=location_id,mode");
+  const loc = bs.body?.[0]?.location_id;
+  await rest(saTok6, `booking_settings?location_id=eq.${loc}`, { method: "PATCH", body: JSON.stringify({ mode: "DISABLED" }) });
+  const pubOff = await post(new Jar(), "/api/anfrage", { json: reqBody({ phone: "0611 9000004", lastName: `Aus${RUN}` }) });
+  check("booking switched off by the admin → public requests refused", pubOff.status === 409 && /deaktiviert/.test(pubOff.data?.message ?? ""), `${pubOff.status} ${pubOff.data?.message}`);
+  await rest(saTok6, `booking_settings?location_id=eq.${loc}`, { method: "PATCH", body: JSON.stringify({ mode: "REQUEST_ONLY" }) });
+  const noTs = await startApp(3002, 0, { TURNSTILE_SECRET_KEY: "" });
+  const pubNoTs = await post(new Jar(), "/api/anfrage", { json: reqBody({ phone: "0611 9000005" }), base: "http://localhost:3002", origin: "http://localhost:3002" });
+  check("without Turnstile configuration public requests stay disabled (503)", pubNoTs.status === 503, String(pubNoTs.status));
+  noTs.kill();
+  let rl = null;
+  for (let i = 0; i < 4; i++) rl = await post(new Jar(), "/api/anfrage", { json: reqBody({ phone: "0611 9000009", lastName: `Rate${RUN}`, date: `2027-02-0${2 + i}` }) });
+  check("4th request from the same phone within an hour is rate limited", rl.status === 429, `${rl.status} ${rl.data?.message}`);
+
+  const reqRow = await rest(saTok6, `appointments?select=id,status,slot,appointment_services(price_cents,price_version_id,duration_min)&reference=eq.${pub1.data.reference}`);
+  const req6 = reqRow.body?.[0];
+  check("request stored as 'requested', blocks no slot, price snapshot from the price history", req6?.status === "requested" && req6?.slot === null && req6?.appointment_services?.[0]?.price_cents === 4800 && req6?.appointment_services?.[0]?.price_version_id && req6?.appointment_services?.[0]?.duration_min === null, JSON.stringify(req6));
+  const cNoDur = await post(sa.jar, T("aktion"), { json: { id: req6.id, action: "confirm", employeeId: staffEmp } });
+  check("confirmation without a duration is refused (durations are never invented)", cNoDur.status === 409 && /Dauer/.test(cNoDur.data?.message ?? ""), `${cNoDur.status} ${cNoDur.data?.message}`);
+  const conf = await post(sa.jar, T("konflikte"), { json: { employeeId: staffEmp, date: "2027-01-13", time: "10:00", durationMin: 30, services: ["faerben"], audience: "damen" } });
+  check("conflict check warns: employee on approved leave", conf.status === 200 && conf.data?.conflicts?.some((m) => /abwesend/.test(m)), JSON.stringify(conf.data));
+  const cOk = await post(sa.jar, T("aktion"), { json: { id: req6.id, action: "confirm", employeeId: staffEmp, durationMin: 60 } });
+  check("admin confirms the request (employee + 60 min)", cOk.status === 200, `${cOk.status} ${cOk.data?.message ?? ""}`);
+  const herrPhone = await post(sa.jar, T("erstellen"), { json: { firstName: "E2E", lastName: `Herr${RUN}`, phone: "0611 9000006", audience: "herren", services: [{ serviceId: "haarschnitt" }], employeeId: staffEmp, date: "2027-01-22", time: "10:00", durationMin: 30, source: "telefon", status: "confirmed" } });
+  check("admin cannot book Herren by phone on Friday (walk-in rule kept)", herrPhone.status === 409 && /nur ohne Termin/.test(herrPhone.data?.message ?? ""), `${herrPhone.status} ${herrPhone.data?.message}`);
+  const race = (n) => rest(saTok6, "rpc/create_appointment", { method: "POST", body: JSON.stringify({ p: { first_name: "E2E", last_name: `Race${n}${RUN}`, phone: `0611 90001${n}`, audience: "damen", services: [{ service_id: "faerben" }], employee_id: staffEmp, date: "2027-01-21", time: "11:00", duration_min: 30, source: "telefon", status: "confirmed" } }) });
+  const [ra, rb] = await Promise.all([race(1), race(2)]);
+  const okCount = [ra, rb].filter((x) => x.status === 200).length;
+  check("CONCURRENT bookings of the same slot: exactly one succeeds", okCount === 1, `${ra.status}/${rb.status} ${JSON.stringify(ra.body).slice(0, 80)} ${JSON.stringify(rb.body).slice(0, 80)}`);
+  const slotRows = await rest(saTok6, "appointments?select=id&status=eq.confirmed&starts_at=eq.2027-01-21T10:00:00%2B00:00");
+  check("database holds exactly one confirmed appointment in that slot", slotRows.body?.length === 1, JSON.stringify(slotRows.body));
+  const reqStaff = await post(sa.jar, T("erstellen"), { json: { firstName: "E2E", lastName: `Vormerk${RUN}`, phone: "0611 9000007", audience: "damen", services: [{ serviceId: "faerben" }], employeeId: staffEmp, date: "2027-01-27", time: "10:00", durationMin: 30, source: "telefon", status: "requested" } });
+  check("admin records a request assigned to the staff member", reqStaff.status === 200, `${reqStaff.status} ${reqStaff.data?.message ?? ""}`);
+  const stA = await rest(stTok5, "appointments?select=employee_id,customer_name");
+  check("REST: staff see only their own appointments", Array.isArray(stA.body) && stA.body.length >= 2 && stA.body.every((r) => r.employee_id === staffEmp), JSON.stringify(stA.body).slice(0, 120));
+  const stC = await rest(stTok5, "customers?select=id");
+  check("REST: staff cannot read customer profiles", Array.isArray(stC.body) && stC.body.length === 0, JSON.stringify(stC.body).slice(0, 80));
+  const stCreate = await post(st5, T("erstellen"), { json: { firstName: "X", lastName: "Y", phone: "0611 1", audience: "damen", services: [{ serviceId: "faerben" }], source: "telefon", status: "requested" } });
+  check("staff cannot create appointments (403)", stCreate.status === 403, String(stCreate.status));
+  const stAccept = await post(st5, T("aktion"), { json: { id: reqStaff.data.id, action: "confirm" } });
+  check("staff accept their own request (salon policy)", stAccept.status === 200, `${stAccept.status} ${stAccept.data?.message ?? ""}`);
+  const stResched = await post(st5, T("aktion"), { json: { id: reqStaff.data.id, action: "reschedule", date: "2027-01-28", time: "10:00" } });
+  check("staff cannot reschedule", stResched.status === 403, String(stResched.status));
+  const notif = await rest(saTok6, "notification_events?select=kind,payload");
+  const kinds = new Set((notif.body ?? []).map((n) => n.kind));
+  check("notification events prepared (request, confirmation, assignment) without contact data", kinds.has("appointment_requested") && kinds.has("appointment_confirmed") && kinds.has("appointment_assigned") && !JSON.stringify(notif.body).includes("0611"), [...kinds].join(","));
+  const pgA = await get(sa.jar, "/admin/appointments?datum=2027-01-20");
+  check("admin page: appointments with real data (statistics, requests)", pgA.status === 200 && pgA.text.includes("Offene Anfragen") && pgA.text.includes(`Kundin${RUN}`), String(pgA.status));
+  const custId = (await rest(saTok6, `customers?select=id&last_name=eq.Kundin${RUN}`)).body?.[0]?.id;
+  const pgC = await get(sa.jar, `/admin/customers?kunde=${custId}`);
+  check("admin page: customer profile with privacy section and history", pgC.status === 200 && pgC.text.includes("Datenschutz") && pgC.text.includes("Vertragsanbahnung"), String(pgC.status));
+  const pgS = await get(st5, "/staff/appointments", { ua: UA_MOBILE });
+  check("staff page (mobile UA): own appointments", pgS.status === 200 && pgS.text.includes("Meine Termine") && pgS.text.includes(`Vormerk${RUN}`), String(pgS.status));
+  const anon6 = await post(sa.jar, T("kunde-anlegen"), { json: { firstName: "E2E", lastName: `Loesch${RUN}`, phone: "0611 9000008" } });
+  const anonDo = await post(sa.jar, T("anonymisieren"), { json: { id: anon6.data?.id, reason: "Löschwunsch Art. 17 (E2E)" } });
+  check("GDPR anonymisation through the app", anon6.status === 200 && anonDo.status === 200, `${anon6.status}/${anonDo.status} ${anonDo.data?.message ?? ""}`);
+
   // termination closes access, even for previously issued tokens
   const stRefresh5 = st5.session().refresh_token;
   const term = await post(sa.jar, P("beenden"), { json: { id: staffEmp, endDate: "2026-12-31", reason: "E2E Austritt" } });
@@ -605,10 +690,13 @@ async function cleanup() {
   await sqlRetry(`do $$ begin
       perform set_config('app.maintenance_allow_last_super_admin', 'on', true);
       perform set_config('app.maintenance_cleanup', 'on', true);
+      delete from public.appointments where created_at >= ${runInfo.startedAt ? `'${runInfo.startedAt}'::timestamptz` : "now()"};
+      delete from public.customers where created_at >= ${runInfo.startedAt ? `'${runInfo.startedAt}'::timestamptz` : "now()"};
       delete from auth.users where email like 'e2e-%@example.com';
       delete from public.account_invitations where email like 'e2e-%@example.com';
       delete from public.employees where email like 'e2e-%@example.com';
       delete from private.auth_rate_limits;
+      ${runInfo.bookingMode ? `update public.booking_settings set mode = '${runInfo.bookingMode}'::public.booking_mode;` : ""}
     end $$`);
   const left = await sqlRetry(`select (select count(*) from auth.users)::int users, (select count(*) from auth.identities)::int identities,
       (select count(*) from auth.sessions)::int sessions, (select count(*) from auth.refresh_tokens)::int refresh_tokens,
@@ -616,12 +704,15 @@ async function cleanup() {
       (select count(*) from public.employees)::int employees, (select count(*) from public.account_invitations)::int invitations,
       (select count(*) from public.profile_permission_overrides)::int overrides, (select count(*) from private.auth_rate_limits)::int rate_limits,
       (select count(*) from storage.objects where bucket_id in ('hr-documents', 'employee-photos'))::int storage_objects,
-      (select count(*) from public.leave_requests)::int leave_requests, (select count(*) from public.work_schedules)::int schedules`);
+      (select count(*) from public.leave_requests)::int leave_requests, (select count(*) from public.work_schedules)::int schedules,
+      (select count(*) from public.customers)::int customers, (select count(*) from public.appointments)::int appointments,
+      (select count(*) from public.notification_events)::int notification_events, (select mode::text from public.booking_settings limit 1) booking_mode`);
   const l = left[0] ?? {};
   check("clean-up: no auth users, identities, sessions, refresh tokens or MFA factors left",
     l.users === 0 && l.identities === 0 && l.sessions === 0 && l.refresh_tokens === 0 && l.mfa_factors === 0, JSON.stringify(l));
   check("clean-up: no profiles, employees, invitations, overrides or rate-limit rows left",
-    l.profiles === 0 && l.employees === 0 && l.invitations === 0 && l.overrides === 0 && l.rate_limits === 0 && l.storage_objects === 0 && l.leave_requests === 0 && l.schedules === 0, JSON.stringify(l));
+    l.profiles === 0 && l.employees === 0 && l.invitations === 0 && l.overrides === 0 && l.rate_limits === 0 && l.storage_objects === 0 && l.leave_requests === 0 && l.schedules === 0
+    && l.customers === 0 && l.appointments === 0 && l.notification_events === 0 && (!runInfo.bookingMode || l.booking_mode === runInfo.bookingMode), JSON.stringify(l));
 }
 
 try {

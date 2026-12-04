@@ -1557,3 +1557,158 @@ titles, pay amounts) are redacted in `audit.log`.
 - Callback form → `callback_requests` server-side (Turnstile, rate limit, `check_request`) is
   Step 7.
 - Optional before that (small step): per-user permission UI (O1) and the document upload UI (O2).
+
+> Implemented in §20. O1/O2 and the other open interfaces moved to `docs/BACKLOG.md` (owner
+> decision 2026-12-04: final dashboard integration phase).
+
+---
+
+## 20. Step 6 — Customers & appointment booking (APPLIED 2026-12-04)
+
+### 20.1 Files
+| Area | Files |
+| --- | --- |
+| Database | migrations `20261204170000_appointments`, `…171000_appointments_fix`, `…172000_appointments_fix2`, `…173000_appointments_fix3`, `…174000_employee_services_guard_fix`; test `0006_appointments.test.sql` (68); rollback for each |
+| Data access | `src/features/appointments/{repository,dates}.ts` |
+| API | `/api/anfrage` (public, Turnstile), `/api/termine/[aktion]` (admin/staff: create, confirm, reject, cancel, complete, no-show, reschedule, assign, note, conflicts; customers: search, create, edit, note, marketing withdrawal, merge, anonymise) |
+| UI | `src/components/dashboard/appointments/{shared,AppointmentsLive,CustomersLive,StaffAppointmentsLive}.tsx`; public form `src/components/forms/CallbackForm.tsx` (first + last name, optional marketing opt-in, honeypot, Turnstile, real submission) |
+| Pages | `/admin/appointments`, `/admin/customers`, `/staff/appointments` (real data with Supabase Auth; previous demo views otherwise); public request form on `/termin` |
+
+### 20.2 Data model
+| Table | Purpose |
+| --- | --- |
+| `customers` | first and last name, phone (display + normalised E.164), optional e-mail, area, source, **legal basis + privacy-notice version + timestamp**, **optional** marketing consent (timestamp + source; withdrawal timestamp), `merged_into`, `anonymized_at`. No account, no date of birth, no health data |
+| `customer_notes` | internal notes (`customers.notes`) |
+| `appointments` | location, customer + **name/phone snapshot** (what staff may see), area, employee, status (requested / confirmed / rejected / cancelled / completed / no_show), source, wish date/time/alternative, planned or confirmed `starts_at/ends_at`, generated `slot`, customer message, internal note, decision reason, reference code |
+| `appointment_services` | several services per appointment with **immutable snapshots**: name, price, "ab" flag, duration, currency and the **price-history version id** (Step 3). Durations NULL when unknown |
+| `appointment_events` | immutable history (who, when, action, old/new employee and time, note) |
+| `notification_events` | prepared events: request, confirmation, rejection, rescheduling, cancellation, assignment. Recipients: admins, employee or customer. **No contact data, nothing is sent** (Step 10 consumes them) |
+| `booking_settings` (+2) | `staff_may_decide_own` (on, matches `appointments.decide_own` and the existing settings toggle), `staff_may_cancel_own` (off) |
+
+### 20.3 Availability and rules (database)
+- **Overlaps:** confirmed appointments of one employee can never overlap. An exclusion
+  constraint on `(employee_id, slot) where status = 'confirmed'` holds under concurrency (tested
+  with two parallel requests: exactly one wins). **Requests never block.**
+- **`private.appointment_issues`** checks:
+  - walk-in rule (no override; walk-ins only today);
+  - past;
+  - salon opening intervals including closures and holidays;
+  - employee active, assigned to the location, qualified for every service, inside a shift of
+    that location, not on approved leave;
+  - no overlap.
+  Everything is local salon time, DST-correct.
+- **Breaks:** shift breaks are stored as minutes without a position, so appointments are not
+  checked against break times. Split shifts (two intervals) are respected.
+- **Confirmation** needs an employee, a time and a valid duration (5–480 min): from the
+  admin, or from the catalogue once durations are maintained there. **No duration is ever
+  invented.**
+- **Transitions** are enforced in `appointment_action`:
+  - requested → confirmed / rejected (reason) / cancelled (reason);
+  - confirmed → cancelled (reason) / completed / no_show (both only after the start);
+  - rescheduling keeps the id and writes the history;
+  - terminal states are immutable (trigger).
+- **Staff** may act only on their own appointments:
+  - confirm or reject requests only if `staff_may_decide_own` and the permission allow it;
+  - cancel only if `staff_may_cancel_own`;
+  - never reschedule, reassign or create.
+
+### 20.4 Public requests
+- Form: area, service, wish date and time (+ alternative), first and last name, phone, optional
+  e-mail and message, privacy notice (required), marketing opt-in (**optional, unchecked**).
+- Server (`/api/anfrage`), in this order:
+  1. same origin;
+  2. honeypot;
+  3. rate limit (5 per hour per IP, 3 per hour per phone);
+  4. **Cloudflare Turnstile**;
+  5. the RPC `submit_appointment_request` (secret key only, no table rights). It re-checks every
+     booking rule with server time (Step 2 `check_request`: booking switch, mode, area, 90-day
+     window, closed days, walk-in rule, 30-min closing buffer) plus whether the service is
+     offered, handles duplicate submissions (same phone, day and area within 24 h → same
+     reference) and finds or creates the customer. Nothing is merged automatically.
+- Answer: "Anfrage eingegangen … **Das ist noch keine Terminbestätigung.**"
+- **Disabled until Turnstile is configured:** without `NEXT_PUBLIC_TURNSTILE_SITE_KEY` the form
+  stays in its previous "not sent" state. Without `TURNSTILE_SECRET_KEY` the endpoint answers
+  503. Online booking (choosing a free slot) stays off (`online_booking_active = false`, Step 2).
+- **Setup (owner, free):**
+  1. Cloudflare dashboard → Turnstile → add the site (production domain + `localhost`), mode
+     "Managed".
+  2. Vercel env: `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (public) and `TURNSTILE_SECRET_KEY` (secret,
+     Production only).
+  3. Redeploy.
+  4. Update /datenschutz: Turnstile, request data, legal basis Art. 6 (1) b.
+
+### 20.5 Customers & GDPR
+- Search over name, phone (also normalised) or e-mail, with pagination (`search_customers`,
+  caller's RLS).
+- Duplicate hints (same phone, e-mail or name). **Controlled merge** with a mandatory reason:
+  appointments and notes move, the other profile is anonymised and keeps `merged_into`. Consent is
+  never created by merging.
+- **Anonymisation** (Art. 17):
+  - refused while open or future appointments exist;
+  - removes names, phone, e-mail and notes, and the snapshots on past appointments;
+  - keeps service and price records for accounting;
+  - audited with reason.
+- Marketing withdrawal: one click, with timestamp.
+- Retention: `customer_retention_candidates(months)` **reports** candidates only. Nothing is
+  deleted automatically (D7).
+- **Staff never read customer profiles.** They see name, phone and message of their own
+  appointments only.
+
+### 20.6 Review: owner-only deletion exceptions (requested)
+| Switch | Where | Effect | Who can use it |
+| --- | --- | --- | --- |
+| `app.maintenance_allow_last_super_admin` | `guard_profiles` (Step 4) | allows removing/deactivating the last super admin | only a session that is **not** an API role (Supabase SQL console / migration owner), transaction-local |
+| `app.maintenance_cleanup` | `employment_history` (Step 5a), `appointment_events` (Step 6) | allows **DELETE** (never UPDATE) of immutable history rows, e.g. through cascades | same |
+| `app.audit_purge` | `audit.log`, `audit.access_log` (Step 1) | allows DELETE of audit rows | same; intended for the approved retention job only |
+
+**Security assessment:**
+- **API users can never use the switches.** `private.is_end_user()` is true for anon,
+  authenticated and service_role, and PostgREST offers no way to set GUCs. The secret key cannot
+  use them either.
+- **The switches add no power the owner does not already have.** The `postgres` owner can drop
+  triggers or tables anyway (R1). The switches turn that into an explicit, audited, minimal path
+  instead of disabling triggers.
+- **Every use stays traceable:**
+  - deletions of profiles and employees are written to `audit.log` (`db_role = none`);
+  - deleting history rows through the switch leaves the audit entries untouched.
+- **Retention implications:**
+  - Employment history and appointment events are personnel and accounting-relevant records
+    (HGB/AO, ArbZG for attendance later).
+  - The switches must only be used:
+    - **(a)** for test or bootstrap data;
+    - **(b)** by the approved retention job (Step 12) after the statutory period;
+    - **(c)** for a documented GDPR erasure that has no conflicting retention duty.
+  - The runbook requires a written reason and four-eyes confirmation for (b) and (c).
+- **Mitigation already planned:** periodic export of `audit.log` to write-once storage (R2), and
+  the separate dev database (§15.3), so the switches are never needed on production for tests.
+
+### 20.7 Execution record
+| # | Action | Result |
+| --- | --- | --- |
+| 1 | No real data | 0 users, employees, customers, appointments |
+| 2 | Dry run + **trial incl. rollback rehearsal** (migration + down script in one forced-rollback run) | 99 statements OK |
+| 3 | `db push` 170000 | applied |
+| 4 | Suite 0006 found 3 bugs **before any real use** → follow-up migrations (applied migrations are never edited): `text[] ‖ 'CODE'` parsed as an array (171000); CASE text into an enum column (172000); unbounded `slot` for requests without time (173000) | fixed |
+| 5 | E2E clean-up found a Step-3 bug: `guard_employee_services` blocked user deletion via FK `SET NULL` for inactive employees (174000 + regression test) | fixed |
+| 6 | pgTAP | **0006: 68/68**; regression 0001–0005 **361/361** → 429/429 |
+| 7 | E2E (test clock) | see §20.8 |
+| 8 | lint, typecheck, build | green |
+
+### 20.8 Open / limitations (also in BACKLOG)
+| # | Item |
+| --- | --- |
+| L1 | Turnstile keys + Datenschutz text needed before the public form goes live (§20.4) |
+| L2 | Breaks without a fixed position are not checked against appointment times |
+| L3 | Service durations are unknown in the catalogue. Confirmations need the duration entered by the admin until durations are maintained (A10) |
+| L4 | `/admin/callbacks` ("Terminanfragen" board) and the staff overview widgets are still demo. Requests appear in Termine → Anfragen. To be merged in the final dashboard phase |
+| L5 | Admin overview tiles and reports still demo (statistics shown on the appointments page) |
+| L6 | Notification events are prepared only; delivery (in-app/e-mail) is Step 10 |
+| L7 | Single location in the UI (location filter not shown; data model supports several) |
+| L8 | Previous production-readiness items (C1–C8) unchanged |
+
+### 20.9 Proposed Step 7 — Job applications + public form hardening
+- Careers application form → `job_applications` + private bucket `applications` (PDF only,
+  magic-byte check, size limit), Turnstile + rate limit, retention date (report-only until
+  approved), admin "Bewerbungen" board with real data, confidential notes, signed-URL access logged
+  in `audit.access_log`.
+- Merge the demo "Terminanfragen" board into the real request inbox (L4).
