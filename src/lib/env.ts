@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { supabaseAccess } from "./supabase/access";
 
 /**
  * Environment access with validation.
@@ -24,16 +25,35 @@ const publicEnv = publicSchema.parse({
 
 export const siteUrl = publicEnv.NEXT_PUBLIC_SITE_URL;
 
+/**
+ * Deployment gate (Step 12.1): previews and the client demo never reach the production
+ * database (see src/lib/supabase/access.ts). Server-only variables are read at runtime.
+ */
+export function supabaseAccessDecision() {
+  return supabaseAccess({
+    supabaseUrl: publicEnv.NEXT_PUBLIC_SUPABASE_URL,
+    vercel: process.env.VERCEL,
+    vercelEnv: process.env.VERCEL_ENV,
+    demo: process.env.DEMO_ENVIRONMENT,
+    previewRef: process.env.SUPABASE_PREVIEW_PROJECT_REF,
+    productionRef: process.env.SUPABASE_PRODUCTION_PROJECT_REF,
+  });
+}
+
 export function isSupabaseConfigured(): boolean {
   return Boolean(
     publicEnv.NEXT_PUBLIC_SUPABASE_URL &&
-      publicEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+      publicEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY &&
+      supabaseAccessDecision().allowed,
   );
 }
 
 export function getSupabasePublicEnv(): { url: string; key: string } {
   const url = publicEnv.NEXT_PUBLIC_SUPABASE_URL;
   const key = publicEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!supabaseAccessDecision().allowed) {
+    throw new Error("Supabase ist in dieser Umgebung gesperrt (Vorschau/Demo ohne separates Nicht-Produktionsprojekt).");
+  }
   if (!url || !key) {
     throw new Error(
       "Supabase ist nicht konfiguriert: NEXT_PUBLIC_SUPABASE_URL und " +

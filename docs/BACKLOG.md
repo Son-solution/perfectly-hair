@@ -33,7 +33,7 @@ Last update: 2026-12-05 (after Step 11). Consolidated inventory with dependencie
 | C2 | Browser-based tests on real phones (iPhone Safari, Android Chrome) |
 | C3 | Authentication tests with an unmodified system clock (CI or another machine) |
 | C4 | First super admin via `supabase/bootstrap/first-super-admin.md` |
-| C5 | Production guard: environment marker so destructive tests/clean-up refuse production (Step 12.1); rotate DB password + secret key before real data (§15.3); development project only on demand (owner decision 2026-12-05, REMAINING_WORK §8) |
+| C5 | Production guard **implemented (Step 12.1, §26)**; open: owner-approved final pre-production run, key rotation and `pre_launch = false` before real data (docs/LAUNCH_CHECKLIST.md §A) |
 | C6 | Backup/restore: zero-cost manual strategy prepared (docs/BACKUP_RESTORE.md); **restore drill not yet performed** (needs the temporary second project) |
 | C7 | Legal confirmations: leave rules (§19.5), retention periods (§6/§11.7), Datenschutz texts |
 | C8 | Vercel production environment variables; never set test variables there |

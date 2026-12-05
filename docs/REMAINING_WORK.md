@@ -128,12 +128,12 @@ approval; no additional cost.
 ### 8.2 Roadmap
 | # | Task | Who | Approval |
 | --- | --- | --- | --- |
-| 12.1 | Production guard (G2): marker migration + checks in tests, clean-up and trial runner; fresh-project runbook (G1, G3); go-live checklist with the mandatory restore item (G4) | Claude | approval of the plan (this list) |
+| 12.1 | **Done (2026-12-05)**: marker + guards in all destructive tools (DB + Node), deployment gate, runbook `docs/DEV_ENVIRONMENT.md`, `docs/LAUNCH_CHECKLIST.md` (§26). Open: positive-path verification under an owner-approved authorisation | Claude | ✔ |
 | 12.2 | Decisions: SMTP/Resend, Turnstile, domain, approval for the temporary rehearsal project | **Owner** | – |
 | 12.3 | Supabase Auth settings (site/redirect URLs, sign-up off, password policy, MFA), SMTP via Resend + German templates | **Owner** in Supabase/Resend; Claude prepares texts and exact values | ✔ |
 | 12.4 | Resend domain verification (SPF/DKIM), Cloudflare Turnstile site + keys | **Owner** | ✔ |
 | 12.5 | Legal review of Datenschutz/Impressum; texts entered in the CMS, published with confirmation; privacy versions reviewed + activated | **Owner** + professional; Claude assists | ✔ |
-| 12.6 | Final test run on the still-empty production project, then: rotate DB password + secret key, set marker `production` (from now on all destructive tests refuse this project) | Claude runs tests; **Owner** rotates keys and sets the marker | ✔ |
+| 12.6 | Final test run on the still-empty production project (owner-approved authorisation) **incl. mandatory public-page cache-invalidation check with a correct clock**, then: rotate DB password + secret key, set `pre_launch = false` (from then on no destructive tool runs against production) | Claude runs tests; **Owner** authorises, rotates keys and closes pre-launch | ✔ |
 | 12.7 | Backup export + **restore rehearsal** on a temporary isolated free project (created by the owner, deleted afterwards); results recorded | Claude (procedure, verification) + **Owner** (create/delete project) | ✔ |
 | 12.8 | Reconcile `main` with `origin/main`, merge client-demo fixes, final build/lint/typecheck | Claude (local); **push only with approval** | ✔ |
 | 12.9 | Vercel production env vars (no test/demo variables), deployment | **Owner** with Claude's checklist | ✔ |

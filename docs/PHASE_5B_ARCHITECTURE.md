@@ -2399,3 +2399,42 @@ See `docs/BACKUP_RESTORE.md` (zero-cost strategy: schema, data, Auth, Storage; r
 
 ### 25.10 Proposed Step 12 — Production launch
 See the Step-11 report and `docs/REMAINING_WORK.md` §8.
+
+## 26. Step 12.1 — Environment identification and production protection (APPLIED 2026-12-05)
+
+### 26.1 Files
+| Area | Files |
+| --- | --- |
+| Database | migration `20261206110000_environment_guard`, rollback, test `0012_environment_guard.test.sql` (31) |
+| Tooling | `supabase/scripts/lib/{target-guard,db}.mjs` (+ `target-guard.test.mjs`), `run-pgtap.mjs`, `trial-migration.mjs`, `environment-init.mjs`, `authorize-test-run.mjs`, `cleanup-test-data.mjs`, `seed-synthetic.mjs`, `sql/schema-snapshot.sql`; guard injected by `build-remote-test.mjs`; `e2e-auth.mjs` guarded at start and before clean-up |
+| App | `src/lib/supabase/access.ts` (+ `access.test.ts`), wired into `isSupabaseConfigured` / `getSupabasePublicEnv` (`src/lib/env.ts`) |
+| Docs | `docs/DEV_ENVIRONMENT.md`, `docs/LAUNCH_CHECKLIST.md`, `docs/BACKUP_RESTORE.md` §5–6, `docs/REMAINING_WORK.md` §8 |
+
+### 26.2 Design
+- Marker `private.environment` (one row: environment, project id, pre-launch) — API roles have no access; owner-console changes need an explicit confirmation flag; production is one-way (no downgrade, immutable project id, undeletable, pre-launch cannot be reopened); audited.
+- Database verdict `private.test_run_status` / `private.assert_test_run_allowed` (see DEV_ENVIRONMENT.md §2); authorisations `private.test_run_authorizations` (≤ 4 h, revocable, audited, impossible after launch).
+- Node guard: project id from the Supabase URL = from the DB URL = in the marker = `PH_CONFIRM_TARGET`, plus the database verdict, never on Vercel; fail closed on any doubt; project ids are masked in output.
+- Defence in depth: every generated pgTAP/trial file and the clean-up SQL begin with the database assertion; the only unguarded mode is the bootstrap trial of the guard migration itself, which refuses as soon as the marker table exists.
+- Deployment gate: Vercel previews only with an explicitly separate non-production project; client demo never; production yes.
+
+### 26.3 Execution record
+| # | Action | Result |
+| --- | --- | --- |
+| 1 | No real data | 0 users, customers, appointments, storage objects |
+| 2 | Bootstrap trial: migration + rollback with schema snapshot | identical schema |
+| 3 | Bootstrap trial: migration + marker + test 0012 | 31/31 |
+| 4 | `db push` | applied |
+| 5 | Guard without marker | refused (`unidentified`) — fail closed |
+| 6 | Marker written (`production`, `pre_launch`); second initialisation | refused |
+| 7 | Refusals without authorisation: no confirmation, wrong confirmation, pgTAP, trial, clean-up, seed (production), bootstrap mode after install, Vercel, E2E (clean-up skipped), generated SQL run directly via the CLI, raw clean-up assertion | all refused |
+| 8 | Unit tests (guard decision 12, deployment gate 8) | 20/20 |
+| 9 | Pre-checks before the owner-approved authorisation (project id identical in URL, DB URL and marker; marker production/pre-launch; 0 users, sessions, refresh tokens, MFA factors, profiles, customers, employees, applications, payroll records, appointments, files) | all OK |
+| 10 | Owner-approved 60-minute authorisation (Step 12.1 verification only, **not** the final pre-production test); auto-revoke on every exit (trap) | granted, used ≈ 12 minutes, **revoked** right after the run |
+| 11 | All 12 pgTAP suites through the guarded runner | **937/937** |
+| 12 | E2E under the authorisation (guard at start and before clean-up: `allowed:preproduction-authorized`) | 369/370 — the failed check mixed the data check with page freshness under the test clock (data part passed: the old version was restored as a draft); the check was split like the other freshness checks (data strict, page freshness informational); a re-run needs a new owner approval |
+| 13 | After revocation: pgTAP runner, clean-up script and the raw database assertion | all refused again |
+| 14 | Leftovers | none (0 users/sessions/files/records; catalogue, locations and settings unchanged) |
+| 15 | Unit tests; build, typecheck, lint | 20/20; all green (0 warnings), no test clock in the build |
+| 16 | Second owner-approved authorisation (30 min, E2E repeat only; pre-checks repeated) | granted, used ≈ 12 minutes, **revoked** right after the run |
+| 17 | E2E with the corrected rollback check | **370/370**; assertion inventory 344 → 345 (+ guard check; rollback check keeps all data conditions and additionally verifies the published version through the public API; only the page-freshness criterion under the test clock is informational and is a mandatory Step-12.6 gate with a correct clock) |
+| 18 | After revocation: refusals, leftovers | refused again; 0 users/sessions/files/records |

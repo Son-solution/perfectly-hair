@@ -9,7 +9,24 @@ Architecture: `docs/PHASE_5B_ARCHITECTURE.md`. Nothing in this folder runs autom
 | `rollback/` | Manual down scripts. Never applied automatically |
 | `config.toml` | Created by `npx supabase init` when Step 1 is executed (see "Local config") |
 
-## Current phase: hosted project, no Docker (decision 2026-12-04)
+## Production protection (Step 12.1) — read first
+This project is the **production** database (marker `production`, `pre_launch` until go-live).
+Destructive tools run only through the guarded scripts and only with an explicit, time-limited
+owner authorisation while the database is still empty; after launch never. Details and the
+procedure for temporary development projects: `docs/DEV_ENVIRONMENT.md`.
+
+| Task | Command (always with `PH_CONFIRM_TARGET=<project id>`, `SUPABASE_CLI_BIN`, `--env-file`) |
+| --- | --- |
+| security tests | `node supabase/scripts/run-pgtap.mjs supabase/tests/*.test.sql` |
+| migration trial / rollback rehearsal | `node supabase/scripts/trial-migration.mjs <migration> [test …]` / `… <migration> --rollback=<down.sql>` |
+| end-to-end | as below, the test stops at its guard unless the target is released |
+| clean-up after an interrupted E2E | `node supabase/scripts/cleanup-test-data.mjs` |
+| synthetic data (development only) | `node supabase/scripts/seed-synthetic.mjs` |
+| marker (once per database) | `node supabase/scripts/environment-init.mjs --environment=…` |
+| owner-approved authorisation | `node supabase/scripts/authorize-test-run.mjs --owner-approved --reason="…" --minutes=…` / `--revoke` |
+| unit tests of the guards | `node --test supabase/scripts/lib/target-guard.test.mjs src/lib/supabase/access.test.mjs` |
+
+## Earlier phase: hosted project, no Docker (decision 2026-12-04)
 
 During initial development the existing hosted project is used directly, as long as it holds
 **no real data**. `supabase test db` and `supabase db dump` need Docker and are therefore not

@@ -18,11 +18,21 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 
-const [, , input, output] = process.argv;
+const args = process.argv.slice(2);
+const [input, output] = args.filter((a) => !a.startsWith("--"));
+const flag = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split("=")[1] ?? null;
 if (!input || !output) {
-  console.error("usage: build-remote-test.mjs <test.sql> <out.sql>");
+  console.error("usage: build-remote-test.mjs <test.sql> <out.sql> [--tool=pgtap] [--expect-ref=<project id>] [--bootstrap-guard-migration]");
   process.exit(2);
 }
+// Production guard (Step 12.1): the generated block first asks the DATABASE whether destructive
+// tests are allowed here (private.assert_test_run_allowed). Fail closed: without the marker
+// the block aborts. The only exception is the trial of the guard migration itself, and only
+// while the marker does not exist yet.
+const tool = (flag("tool") ?? "pgtap").replace(/[^a-z0-9-]/g, "").slice(0, 30) || "pgtap";
+const expectRef = flag("expect-ref");
+if (expectRef !== null && !/^[a-z0-9]{20}$/.test(expectRef)) throw new Error("--expect-ref must be a Supabase project id");
+const bootstrap = args.includes("--bootstrap-guard-migration");
 
 // Split SQL into top-level statements (handles '…', "…", $tag$…$tag$, line and block comments).
 function splitStatements(sql) {
@@ -102,6 +112,14 @@ lines.push("declare");
 lines.push("  _out   text := '';");
 lines.push("  _chunk text;");
 lines.push("begin");
+if (bootstrap) {
+  if (!body.some((st) => /create table private\.environment\b/i.test(st))) throw new Error("--bootstrap-guard-migration is only valid for the guard migration itself");
+  lines.push("  if to_regclass('private.environment') is not null then");
+  lines.push("    raise exception 'PRODUCTION_GUARD (bootstrap): the guard is already installed – use the guarded runner';");
+  lines.push("  end if;");
+} else {
+  lines.push(`  perform private.assert_test_run_allowed('${tool}', ${tool === "cleanup" ? "false" : "true"}, ${expectRef ? `'${expectRef}'` : "null"});`);
+}
 body.forEach((stmt, idx) => {
   const isSelect = /^\s*select\b/i.test(stmt);
   const label = stmt.replace(/\s+/g, " ").slice(0, 90).replace(/'/g, "''").replace(/%/g, "%%"); // % would be a RAISE placeholder

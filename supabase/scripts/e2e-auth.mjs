@@ -26,6 +26,7 @@ import { pathToFileURL } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import ExcelJS from "exceljs";
 import { safeNext } from "../../src/features/auth/redirect.ts";
+import { assertTarget } from "./lib/target-guard.mjs";
 
 if (!globalThis[Symbol.for("ph.e2e.testClock")]) throw new Error("ABORT: start with --import ./supabase/scripts/test-clock.mjs and E2E_TEST_CLOCK=1");
 const CLOCK_URL = pathToFileURL(join(process.cwd(), "supabase/scripts/test-clock.mjs")).href;
@@ -303,7 +304,11 @@ async function login(email, password, { weiter = "", ua } = {}) {
 const ids = {};
 const runInfo = { startedAt: null, bookingMode: null, bookingPrivacy: null, recruitment: null, orphanCvAtStart: 0 };
 let sweepJar = null; // super admin session for the storage clean-up of Step 7 (authorised path, no secret key)
+let guard = null; // production guard (Step 12.1): without it neither the test nor its clean-up touches the database
 async function main() {
+  section("Production guard");
+  guard = await assertTarget({ tool: "e2e", mode: "test", sql });
+  check("target database identified and released for destructive tests (marker, project ids, confirmation)", guard.ok, guard.status);
   section("Pre-flight");
   const { data: users } = await admin.auth.admin.listUsers({ perPage: 10 });
   if ((users?.users ?? []).length) throw new Error("ABORT: auth users exist – this test only runs on an empty database");
@@ -1178,7 +1183,6 @@ async function main() {
   check("the team page stays hidden until it is switched on", team.status === 404, String(team.status));
 
   // reports and exports
-  const yr = tue[0].past.slice(0, 4);
   const rJson = await get(sa.jar, `/api/berichte?art=termine&von=${tue[0].past}&bis=${tue[0].d}`);
   check("appointment report from real data (estimated value clearly not revenue)", rJson.status === 200 && rJson.data?.report?.tables?.length >= 3 && JSON.stringify(rJson.data).includes("Kein Umsatz"), `${rJson.status} ${rJson.data?.message ?? ""}`);
   const dlx = (q) => fetch(`${APP}/api/berichte?${q}`, { headers: { cookie: sa.jar.header() } });
@@ -1247,7 +1251,9 @@ async function main() {
   const restored = await sqlRetry(`select (draft::text like '%E2E Entwurf%') has from public.site_content where key = 'page:salon'`);
   await post(sa.jar, W("verwerfen"), { json: { key: "page:salon" } });
   const pubSalon3 = await fresh("/salon");
-  check("rollback brings an earlier version back as a draft; the original content is live again", restore.status === 200 && restored[0]?.has === true && !pubSalon3.text.includes(marker), `${restore.status} ${JSON.stringify(restored)}`);
+  const liveDoc = await fetch(`${SB_URL}/rest/v1/site_content?select=published&key=eq.page:salon`, { headers: { apikey: PUB } }).then((x) => x.json()).catch(() => []);
+  check("rollback brings an earlier version back as a draft; the original content is the published version again", restore.status === 200 && restored[0]?.has === true && Array.isArray(liveDoc) && liveDoc.length === 1 && !JSON.stringify(liveDoc).includes(marker), `${restore.status} ${JSON.stringify(restored)}`);
+  pageFreshness.push(["salon page after rollback", !pubSalon3.text.includes(marker)]);
   await post(sa.jar, W("entwurf"), { json: { key: "page:impressum", content: basePages.find((p) => p.slug === "impressum") } });
   const impPub = await post(sa.jar, W("veroeffentlichen"), { json: { key: "page:impressum" } });
   check("legal pages are not published without the confirmed legal review", impPub.status === 400, `${impPub.status} ${impPub.data?.message ?? ""}`);
@@ -1314,6 +1320,8 @@ async function main() {
 async function cleanup() {
   section("Clean-up");
   for (const s of servers) s.kill();
+  if (!guard?.ok) { console.log("clean-up skipped: the production guard did not release this database (nothing was changed)"); return; }
+  await assertTarget({ tool: "e2e-cleanup", mode: "cleanup", sql });
   const auditActions = await sqlRetry(`select action, count(*)::int as n from audit.log where occurred_at > now() - interval '2 hours' group by action order by action`).catch(() => []);
   console.log("audit entries written during the run (kept, immutable):", JSON.stringify(auditActions));
   const since = runInfo.startedAt ? `'${runInfo.startedAt}'::timestamptz` : "now()";
@@ -1343,6 +1351,7 @@ async function cleanup() {
   }
   const rsOrig = runInfo.recruitment;
   await sqlRetry(`do $$ begin
+      perform private.assert_test_run_allowed('e2e-cleanup', false, '${guard.ref}');
       perform set_config('app.maintenance_allow_last_super_admin', 'on', true);
       perform set_config('app.maintenance_cleanup', 'on', true);
       delete from public.appointments where created_at >= ${runInfo.startedAt ? `'${runInfo.startedAt}'::timestamptz` : "now()"};
