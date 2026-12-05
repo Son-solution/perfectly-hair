@@ -1,7 +1,22 @@
 # Handover checklist — open items before delivery
 
 Living list of everything that must be done before the project is handed to the salon.
-Update it whenever an item is completed or a new gap appears. Last update: 2026-12-05 (after Phase 5B Step 11). Everything below that the owner decides can now be entered in the dashboard (Einstellungen, Leistungen & Preise, Website, Mitarbeiter) — nothing is pre-filled with invented values.
+Update it whenever an item is completed or a new gap appears. Last update: 2026-12-06 (after Phase 5B Step 12.1).
+
+## Current status (2026-12-06)
+| Item | State |
+| --- | --- |
+| Completed and committed locally | Phase 5B Steps 1–11 (Step 11: `e7d8628`) and Step 12.1 production protection (`ae3920c`); documentation snapshot in the commit after it |
+| Database | existing Supabase project = **production**, marker `production` / `pre_launch = true`; all migrations up to `20261206110000_environment_guard` applied; **empty** (no users, sessions, customers, employees, files) |
+| Test protection | destructive tools refuse this database unless the owner explicitly authorises a time-limited window; **no authorisation active** |
+| Last verification | pgTAP 937/937, E2E 370/370, guard unit tests 20/20, build/typecheck/lint green |
+| GitHub / Vercel | nothing pushed or deployed since Phase 5A; local `main` diverges from `origin/main` (merge in Step 12.8, push only with approval) |
+| Not configured yet (by decision) | SMTP/Resend, Turnstile, DNS/domain, Vercel production variables, second Supabase project, key rotation |
+
+### Next actions
+1. **Owner — Step 12.2:** answer the questions in `docs/OWNER_STEP_12_2.md` (domain/DNS, sender address + Resend approval, Turnstile approval, approval of the temporary restore project, backup place/rhythm, owner e-mail + authenticator, legal reviewer, Impressum data). Never send keys or passwords in chat.
+2. **Claude — after the answers:** prepare the exact configuration checklist for Supabase Auth, Resend, Cloudflare and Vercel (no changes without approval).
+3. Then Steps 12.3–12.11 in `docs/REMAINING_WORK.md` §8; launch gates in `docs/LAUNCH_CHECKLIST.md` (incl. mandatory backup/restore rehearsal and the cache-invalidation check with a correct clock in Step 12.6).
 
 ## A. Needed from the owner
 - [ ] Impressum data: owner name, e-mail, USt-IdNr. or Kleinunternehmer status, Handwerkskammer, Betriebsnummer
