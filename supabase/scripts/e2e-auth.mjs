@@ -310,11 +310,12 @@ async function main() {
   const pre = await sqlRetry(`select (select count(*) from public.customers)::int c, (select count(*) from public.appointments)::int a,
     (select count(*) from public.job_applications)::int ja, (select count(*) from public.job_vacancies)::int jv,
     (select count(*) from storage.objects where bucket_id = 'applications')::int cv,
+    (select count(*) from public.attendance_sessions)::int att,
     (select mode::text from public.booking_settings limit 1) mode, (select privacy_notice_version from public.booking_settings limit 1) bpriv,
     (select row_to_json(r)::text from (select unsolicited_enabled, privacy_notice_version, retention_months, keep_on_file_months from public.recruitment_settings) r) rs,
     now()::text started`);
   if (pre[0]?.c !== 0 || pre[0]?.a !== 0) throw new Error("ABORT: customers or appointments exist – this test only runs on an empty database");
-  if (pre[0]?.ja !== 0 || pre[0]?.jv !== 0) throw new Error("ABORT: applications or vacancies exist – this test only runs on an empty database");
+  if (pre[0]?.ja !== 0 || pre[0]?.jv !== 0 || pre[0]?.att !== 0) throw new Error("ABORT: applications, vacancies or attendance records exist – this test only runs on an empty database");
   // CV files without any application can only be leftovers of an interrupted earlier test run;
   // they are removed by this run through the authorised clean-up (admin session + storage policy).
   runInfo.orphanCvAtStart = pre[0]?.cv ?? 0;
@@ -849,6 +850,64 @@ async function main() {
   check("all CV files of the run removed through the authorised clean-up (admin session + storage policy, no secret key)",
     sweep7.status === 200 && filesLeft7[0]?.files === 0 && filesLeft7[0]?.apps === 0, `${sweep7.status} ${JSON.stringify(sweep7.data)} ${JSON.stringify(filesLeft7)}`);
 
+  // ------------------------------------------------------------------ Step 8
+  section("Step 8: attendance, corrections, working-time accounts");
+  await assertClock("step 8");
+  const Z = (a) => `/api/zeiterfassung/${a}`;
+  const pgClock = await get(st5, "/staff/attendance", { ua: UA_MOBILE });
+  check("staff time clock (mobile) with real data", pgClock.status === 200 && pgClock.text.includes("Arbeitsbeginn") && pgClock.text.includes("Serverzeit"), String(pgClock.status));
+  const in1 = await post(st5, Z("stempeln"), { json: { action: "kommen", at: "2020-01-01T08:00:00Z" } });
+  check("clock-in through the app (client timestamp ignored)", in1.status === 200 && in1.data?.state?.state === "arbeitet", `${in1.status} ${in1.data?.message ?? ""}`);
+  const srv = await sqlRetry(`select extract(epoch from (now() - started_at))::int age from public.attendance_sessions where employee_id = '${staffEmp}' and ended_at is null`);
+  check("stamp carries SERVER time (not the client value)", srv.length === 1 && srv[0].age >= 0 && srv[0].age < 300, JSON.stringify(srv));
+  const in2 = await post(st5, Z("stempeln"), { json: { action: "kommen" } });
+  check("duplicate clock-in refused", in2.status === 409 && /bereits eingestempelt/.test(in2.data?.message ?? ""), `${in2.status} ${in2.data?.message ?? ""}`);
+  const [pa, pb] = await Promise.all([post(st5, Z("stempeln"), { json: { action: "pause_start" } }), post(st5, Z("stempeln"), { json: { action: "pause_start" } })]);
+  check("CONCURRENT break starts: exactly one succeeds", [pa, pb].filter((x) => x.status === 200).length === 1, `${pa.status}/${pb.status}`);
+  const outInBreak = await post(st5, Z("stempeln"), { json: { action: "gehen" } });
+  check("clock-out during a break refused", outInBreak.status === 409, String(outInBreak.status));
+  await post(st5, Z("stempeln"), { json: { action: "pause_ende" } });
+  const out1 = await post(st5, Z("stempeln"), { json: { action: "gehen" } });
+  check("clock-out", out1.status === 200 && out1.data?.state?.state === "aus", String(out1.status));
+  const [ka, kb] = await Promise.all([post(st5, Z("stempeln"), { json: { action: "kommen" } }), post(st5, Z("stempeln"), { json: { action: "kommen" } })]);
+  const openCnt = await sqlRetry(`select count(*)::int n from public.attendance_sessions where employee_id = '${staffEmp}' and ended_at is null`);
+  check("CONCURRENT clock-ins: exactly one succeeds, one open session", [ka, kb].filter((x) => x.status === 200).length === 1 && openCnt[0]?.n === 1, `${ka.status}/${kb.status} ${JSON.stringify(openCnt)}`);
+  await post(st5, Z("stempeln"), { json: { action: "gehen" } });
+  const directIns = await rest(stTok5, "attendance_sessions", { method: "POST", body: JSON.stringify({ employee_id: staffEmp, location_id: null }) });
+  check("REST: staff cannot write attendance directly", directIns.status >= 400, String(directIns.status));
+  const ownRows = await rest(stTok5, "attendance_sessions?select=employee_id");
+  check("REST: staff read only their own sessions", Array.isArray(ownRows.body) && ownRows.body.length >= 2 && ownRows.body.every((r) => r.employee_id === staffEmp), JSON.stringify(ownRows.body).slice(0, 120));
+  const yd = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const corr = await post(st5, Z("korrektur"), { json: { kind: "sitzung_neu", start: `${yd}T07:00:00Z`, end: `${yd}T08:00:00Z`, reason: "E2E vergessen zu stempeln" } });
+  check("staff requests a correction", corr.status === 200 && corr.data?.id, `${corr.status} ${corr.data?.message ?? ""}`);
+  const selfOk = await post(st5, Z("entscheiden"), { json: { id: corr.data?.id, approve: true } });
+  check("staff cannot approve corrections (403)", selfOk.status === 403, String(selfOk.status));
+  const selfApply = await post(st5, Z("korrektur"), { json: { kind: "sitzung_neu", start: `${yd}T05:00:00Z`, end: `${yd}T06:00:00Z`, reason: "E2E selbst buchen", apply: true } });
+  check("staff cannot book their own correction directly (403)", selfApply.status === 403, String(selfApply.status));
+  const dec = await post(sa.jar, Z("entscheiden"), { json: { id: corr.data?.id, approve: true } });
+  const corrRow = await sqlRetry(`select count(*)::int n from public.attendance_sessions where correction_id = '${corr.data?.id}' and source = 'korrektur'`);
+  check("admin approves → session added as correction (originals untouched)", dec.status === 200 && corrRow[0]?.n === 1, `${dec.status} ${dec.data?.message ?? ""}`);
+  const runMonth = `${new Date().toISOString().slice(0, 7)}-01`;
+  const closeRun = await post(sa.jar, Z("monat-abschliessen"), { json: { employeeId: staffEmp, month: runMonth } });
+  check("the running month cannot be closed", closeRun.status === 409, `${closeRun.status} ${closeRun.data?.message ?? ""}`);
+  const book = await post(sa.jar, Z("buchung"), { json: { employeeId: staffEmp, month: runMonth, kind: "korrektur", minutes: 30, reason: "E2E Schulung nachgetragen" } });
+  check("admin books a working-time adjustment with reason", book.status === 200, `${book.status} ${book.data?.message ?? ""}`);
+  const pgAtt = await get(sa.jar, "/admin/attendance");
+  check("admin attendance board with real data", pgAtt.status === 200 && pgAtt.text.includes("Anwesenheit heute"), String(pgAtt.status));
+  const pgEmp = await get(sa.jar, `/admin/attendance?bereich=mitarbeiter&mitarbeiter=${staffEmp}`);
+  check("admin employee month view (account, days, legal hints)", pgEmp.status === 200 && pgEmp.text.includes("Zeitkonto kumuliert") && pgEmp.text.includes("kein Lohnabzug"), String(pgEmp.status));
+  const csv = await get(sa.jar, `/api/zeiterfassung/export?mitarbeiter=${staffEmp}&monat=${runMonth}`);
+  check("CSV export for Excel (admin)", csv.status === 200 && /text\/csv/.test(csv.headers.get("content-type") ?? "") && /attachment; filename="Zeiterfassung-/.test(csv.headers.get("content-disposition") ?? "") && csv.text.includes('"Datum";"Soll"'), `${csv.status} ${csv.headers.get("content-disposition")} ${JSON.stringify(csv.text.slice(0, 40))}`);
+  const ownCsv = await get(st5, `/api/zeiterfassung/export?mitarbeiter=${staffEmp}&monat=${runMonth}`);
+  const otherCsv = await get(st5, `/api/zeiterfassung/export?mitarbeiter=${c2.data?.id}&monat=${runMonth}`);
+  check("staff export only their own month", ownCsv.status === 200 && otherCsv.status === 403, `${ownCsv.status}/${otherCsv.status}`);
+  const stBoard = await rest(stTok5, "rpc/attendance_board", { method: "POST", body: "{}" });
+  check("REST: staff cannot open the attendance board", stBoard.status >= 400, String(stBoard.status));
+  const pgOv8 = await get(sa.jar, "/admin");
+  check("admin overview shows live attendance", pgOv8.status === 200 && pgOv8.text.includes("Anwesenheit jetzt"), String(pgOv8.status));
+  const pgSt8 = await get(st5, "/staff", { ua: UA_MOBILE });
+  check("staff overview (mobile) with the live time clock", pgSt8.status === 200 && pgSt8.text.includes("Arbeitsbeginn") && pgSt8.text.includes("Korrekturanträge"), String(pgSt8.status));
+
   // termination closes access, even for previously issued tokens
   const stRefresh5 = st5.session().refresh_token;
   const term = await post(sa.jar, P("beenden"), { json: { id: staffEmp, endDate: "2026-12-31", reason: "E2E Austritt" } });
@@ -928,6 +987,8 @@ async function cleanup() {
       (select count(*) from public.job_applications)::int applications, (select count(*) from public.job_vacancies)::int vacancies,
       (select count(*) from storage.objects where bucket_id = 'applications')::int cv_files,
       (select count(*) from private.cv_access_grants)::int cv_grants, (select count(*) from private.cv_upload_slots)::int cv_slots,
+      (select count(*) from public.attendance_sessions)::int att_sessions, (select count(*) from public.attendance_corrections)::int att_corrections,
+      (select count(*) from public.working_time_adjustments)::int wt_adjustments, (select count(*) from public.working_time_accounts)::int wt_accounts,
       (select privacy_notice_version from public.recruitment_settings) recruitment_privacy, (select privacy_notice_version from public.booking_settings limit 1) booking_privacy`);
   const l = left[0] ?? {};
   check("clean-up: no auth users, identities, sessions, refresh tokens or MFA factors left",
@@ -935,6 +996,8 @@ async function cleanup() {
   check("clean-up: no profiles, employees, invitations, overrides or rate-limit rows left",
     l.profiles === 0 && l.employees === 0 && l.invitations === 0 && l.overrides === 0 && l.rate_limits === 0 && l.storage_objects === 0 && l.leave_requests === 0 && l.schedules === 0
     && l.customers === 0 && l.appointments === 0 && l.notification_events === 0 && (!runInfo.bookingMode || l.booking_mode === runInfo.bookingMode), JSON.stringify(l));
+  check("clean-up: no attendance sessions, corrections or working-time records left",
+    l.att_sessions === 0 && l.att_corrections === 0 && l.wt_adjustments === 0 && l.wt_accounts === 0, JSON.stringify(l));
   check("clean-up: no applications, vacancies, CV files, grants or upload slots left; privacy settings restored",
     l.applications === 0 && l.vacancies === 0 && l.cv_files === 0 && l.cv_grants === 0 && l.cv_slots === 0
     && (l.recruitment_privacy ?? null) === (runInfo.recruitment?.privacy_notice_version ?? null) && (l.booking_privacy ?? null) === (runInfo.bookingPrivacy ?? null), JSON.stringify(l));

@@ -1880,3 +1880,169 @@ titles, pay amounts) are redacted in `audit.log`.
 - Live time clock on the staff overview and `/staff/attendance`; admin attendance board with real
   data; exports prepared for payroll (Step 9).
 - Retention of time records (MiLoG § 17: 2 years, ArbZG § 16 (2): 2 years) report-only.
+
+---
+
+## 22. Step 8 — Attendance, working time, overtime accounts (APPLIED 2026-12-04/05)
+
+### 22.1 Files
+| Area | Files |
+| --- | --- |
+| Database | migrations `20261204190000_attendance`, `20261204191000_actor_reference_fix`; rollbacks; test `0008_attendance.test.sql` (100); regression tests F1/F2 in 0007 |
+| API | `/api/zeiterfassung/[aktion]` (stempeln, korrektur, zurueckziehen, entscheiden, monat-abschliessen, monat-oeffnen, buchung, einstellungen, profil), `/api/zeiterfassung/export` (CSV) |
+| UI | `src/features/attendance/{types,repository}.ts`; `src/components/dashboard/attendance/{TimeClockLive,AttendanceAdminLive}.tsx`; pages `/staff/attendance`, `/admin/attendance`; live time clock on the staff overview; attendance card + badge on the admin overview/navigation |
+
+### 22.2 Data model
+| Table | Purpose |
+| --- | --- |
+| `attendance_sessions` | work sessions: employee, location, `started_at`/`ended_at` (server time, **never overwritten**), `corrected_started_at/ended_at`, `voided_at`, source (stempel/korrektur), generated effective range. Exclusion constraint: no overlapping effective sessions per employee; unique index: one open session per employee |
+| `attendance_breaks` | several breaks per session, same model; must lie inside their session; no overlaps; one open break |
+| `attendance_corrections` | kinds: change, add or remove a session or break. Proposed times, mandatory reason, status offen/genehmigt/abgelehnt/zurueckgezogen, decider, decision note (mandatory on rejection), previous values (`before_values`). Decided requests are immutable |
+| `working_time_accounts` | monthly snapshot at closing: plan, actual, breaks, credits, adjustments, balance, carried-in, cumulative, approved overtime, warnings, closed at/by |
+| `working_time_account_events` | immutable close/reopen history (with reason) |
+| `working_time_adjustments` | immutable bookings with reason: `korrektur` (±), `freizeitausgleich` (negative, prepared), `ueberstunden_freigabe` (approval record only; compensation in Step 9) |
+| `attendance_settings` | all compliance limits and credit rules (§22.6) |
+| `employee_time_profiles` | special rule per employee: standard / jugendarbeitsschutz / individuell. Only the rule is stored, never a reason |
+| `absence_types.credits_working_time` | which approved absences credit planned time (Urlaub, Krankheit: yes; Sonstige: not decided → no credit) |
+
+**Not collected:** GPS, biometrics, device fingerprints, IP addresses per stamp.
+
+### 22.3 Stamping
+- Only through `attendance_clock` (kommen / pause_start / pause_ende / gehen). The timestamp is `clock_timestamp()` of the database; the request body cannot carry a time (E2E-verified).
+- **Protection against double stamps:**
+  - a per-employee advisory lock;
+  - the database constraints (one open session or break, no overlap).
+  Two parallel clock-ins or two parallel break starts → exactly one succeeds (E2E-verified).
+- **Transitions:** clocking out during a break is refused. The break must be ended first; no automatic break changes.
+- **Who may stamp:** only an active employment and an active account. Suspended, terminated or deactivated users are refused, also with an old token.
+- **Location:** a location the employee is assigned to; else the location of today's first shift; else the home location.
+- **No offline recording:** the buttons are disabled offline, and nothing is queued.
+- **Display only:** the browser timer is aligned to the server time of the last response. Every figure comes from the server.
+
+### 22.4 Corrections
+- **Staff:** may request corrections for their own records only. They cannot approve them, cannot file for colleagues, and cannot correct into the future or into closed months.
+- **Admins (`attendance.correct` + MFA):**
+  - approve or reject requests (rejection needs a reason);
+  - book a documented direct correction for others (`apply`).
+- **No self-approval:** nobody decides or books their own record. A second authorised person must do it.
+- **Originals stay:** an approval fills the `corrected_*` / `voided_*` columns or adds a row marked `korrektur`, and stores the previous values in the request.
+- **Notifications:** `attendance_correction_requested` (to admins) and `attendance_correction_decided` (to the employee) are prepared. Nothing is sent.
+
+### 22.5 Calculations (integer seconds)
+- **Day assignment:** a session counts to the local Europe/Berlin day on which it **starts** (also across midnight). DST is handled because durations are differences of instants: the night of 25 Oct 2026, 01:30 CEST to 03:30 CET, = 3 h.
+- **Per day:**
+  - plan = planned shifts minus planned break (Step-5 schedule incl. exceptions);
+  - gross = sum of the sessions;
+  - break = breaks actually taken (all of them);
+  - net = gross − break;
+  - credit;
+  - late arrival = first start after the shift start + tolerance;
+  - early departure;
+  - open session;
+  - warnings.
+- **Credits (configurable):**
+  - public holiday on a planned day while the salon is closed (EFZG § 2): on;
+  - salon closure: off until decided;
+  - approved absences of a crediting type: full day = planned time, half day = half.
+- **Month:**
+  - balance = actual + credits + adjustments − plan;
+  - cumulative = carried-in (last closed month) + balance;
+  - "vergütungsrelevante Basis" = actual + credits (preparation for Step 9).
+- **Kept separate:** plan, actual, credited and payable basis are always shown separately.
+- **No deductions:** a negative balance is a time balance only. It is never a debt or a wage deduction.
+- **Rounding:** stored and summed in seconds; the display rounds **down** to whole minutes. Rounding never works in favour of or against the employee in the stored values.
+
+### 22.6 Working-time compliance (warnings only) ⚖
+| Rule | Default | Source / note |
+| --- | --- | --- |
+| Daily limit | 480 min → warning "averaging required" | § 3 S. 1 ArbZG. 10 h are **not** treated as permitted per se |
+| Maximum with averaging | 600 min → violation | § 3 S. 2 ArbZG |
+| Averaging | 24 weeks; warning if net time / working days (Mon–Sat) > 8 h | § 3 S. 2 ArbZG. Days counted Mon–Sat incl. days off — assumption, to be confirmed |
+| Breaks | > 6 h: 30 min, > 9 h: 45 min; only segments ≥ 15 min count | § 4 ArbZG. Shorter breaks are deducted as taken but do not count as statutory breaks |
+| Without break | > 6 h continuous | § 4 S. 3 ArbZG (gaps between sessions ≥ 15 min count as rest) |
+| Rest period | 11 h between the last end and the next start | § 5 ArbZG (sector reductions of § 5 (2) do not apply to hairdressers — to be confirmed) |
+| Sunday / public holiday work | flagged | §§ 9–10 ArbZG (exceptions to be checked by the employer) |
+| Youth protection (profile) | 8 h, 30 min after 4.5 h, 60 min after 6 h, rest 12 h, 4.5 h continuous | JArbSchG §§ 8, 11, 13. Weekly 40 h and 5-day week: manual review (not automated) |
+| Individual rule (profile) | no automatic checks, flagged for manual review | e.g. agreements by collective agreement |
+| Maternity protection | **not stored** (special category data) | MuSchG: to be handled outside the system |
+| Late / early tolerance | 0 min | owner decision |
+| "Clock-out missing" | after 720 min open | technical threshold |
+
+The warnings never change recorded times, and breaks that were not taken are never deducted.
+
+### 22.7 Monthly review
+- **Closing:** `close_working_time_month` (`attendance.correct`, never one's own month).
+  - Only after the month has ended, with no open session and no open correction.
+  - Stores the snapshot and locks the month for stamps, corrections and adjustments (trigger: even owner-level direct changes are refused).
+- **Reopening:** `reopen_working_time_month` needs a reason, later closed months must be reopened first, and it is audited with the reason.
+- **Overtime approval and time off in lieu:** recorded as bookings. No money and no payroll (Step 9).
+
+### 22.8 Exports
+- **CSV (Excel-compatible):** UTF-8 BOM, semicolons; per employee and month, with sums, status and a note "kein Lohnbeleg". Staff export only their own month.
+- **XLSX / PDF:** prepared, not installed: `exceljs` (MIT) and `pdf-lib` (MIT) are free and permit commercial use. They are added when the layout is approved (installing packages needs approval).
+
+### 22.9 Retention (report only) ⚖
+| Record | Duty (assumption, to be confirmed by the tax advisor / lawyer) |
+| --- | --- |
+| Working time beyond 8 h/day | ArbZG § 16 (2): keep ≥ 2 years |
+| Working time of mini-jobbers | MiLoG § 17 (1): record within 7 days, keep 2 years (hairdressing is not a § 2a SchwarzArbG sector; applies to marginal employment) |
+| Records that become payroll documents (Step 9) | § 41 EStG (Lohnkonto, until the end of the 6th year), § 147 AO / § 257 HGB (6 / 10 years) |
+| General | GDPR Art. 5 (1) e: delete once no duty applies. No universal period is assumed |
+
+`attendance_retention_candidates(years)` lists closed months older than the given number of years. **Nothing is deleted.** The deletion job follows in Step 12 after approval.
+
+### 22.10 Security
+- **Read access:**
+  - staff: only their own sessions, breaks, corrections and accounts;
+  - admins: `attendance.view_all` + MFA;
+  - decisions: `attendance.correct`; special rules: `employees.manage`.
+- **Admins and own time:** admins have no `attendance.track_own` by default. A working manager gets it per user (owner decision).
+- **Writes:** no direct table writes; only the RPCs.
+- **Immutability:** sessions are guarded (originals immutable, no deletes), as are decided corrections, adjustments and account history.
+- **Fix 191000:** deleting a user only empties the person references in the history (corrections, adjustments, account events, stamps — also in closed months — and Step-7 application history). Every other change stays forbidden.
+
+### 22.11 Execution record
+| # | Action | Result |
+| --- | --- | --- |
+| 1 | No real data | 0 users, employees, customers, applications, attendance |
+| 2 | Dry run + rollback rehearsal (190000) | OK after three findings in the trial: IF condition containing CASE…THEN (PL/pgSQL syntax), deferred triggers (never checked in rolled-back tests → immediate), month totals multiplied by warnings |
+| 3 | Trial: migration + all suites 0001–0008 before the push | 627/627 (cumulative lists of older suites scoped; 0007 C9 scoped to its own audit row because the audit log keeps E2E entries) |
+| 4 | `db push` 190000; suites on the applied DB | 627/627 |
+| 5 | Review before the E2E: FK `ON DELETE SET NULL` vs. immutability guards (would have blocked user deletion) | fix migration 191000 + regression tests R1–R5 (0008), F1–F2 (0007); proven: without the fix exactly these fail |
+| 6 | `db push` 191000; suites on the applied DB | **634/634** (0007: 105, 0008: 100) |
+| 7 | E2E (test clock) | **247/247** (24 new Step-8 checks incl. CONCURRENT clock-ins and break starts; two test-side fixes of the CSV check: quoted cells, BOM stripped by fetch). Clean-up verified: 0 users, employees, attendance, accounts, applications, files |
+| 8 | lint, typecheck, normal build | green; no test-clock code in the build |
+
+### 22.12 Open / limitations
+| # | Item |
+| --- | --- |
+| N1 | Shifts crossing midnight in the **schedule** (Step 5) are not supported (salon hours end before midnight); stamped sessions may cross midnight |
+| N2 | Weekly limits of the JArbSchG and the 5-day week: manual review |
+| N3 | Averaging counts Mon–Sat (incl. days off) — legal confirmation |
+| N4 | Late/early tolerance, salon-closure credit, credit for "Sonstige" absences: owner decisions |
+| N5 | XLSX/PDF export prepared (CSV available) |
+| N6 | Live board refreshes on reload (no Realtime subscription; Step 10) |
+| N7 | Notifications prepared only (Step 10) |
+
+### 22.13 Free-tier review (zero-cost requirement) ⚠
+| Service | Free plan | Commercial use | Assessment |
+| --- | --- | --- | --- |
+| **Vercel** | Hobby would forbid commercial use | — | **Resolved (owner, 2026-12-05): the owner already has a paid Vercel plan**, which permits commercial use. No additional cost as long as usage stays within the plan's included limits; the plan is not upgraded. (Fallback if ever needed: Cloudflare Workers/Pages free plan via OpenNext/vinext.) |
+| Supabase Free | 500 MB DB, 1 GB storage, 5 GB egress, 2 projects; **pauses after 7 days without activity**; no automatic backups | not prohibited in the terms found (community confirmations, no explicit clause) | Fits the salon's volume (estimated attendance ≈ 5 employees × 4 stamps/day ≈ well under 10 MB/year; CVs ≤ 5 MB each). Risks: pause during quiet periods (a weekly keep-alive request or regular use avoids it), no PITR/backups (manual exports needed, C6) |
+| Cloudflare Turnstile | free | yes | OK |
+| Resend (later, Step 10) | 3,000 e-mails/month, 100/day | yes | OK for notifications |
+| GitHub | free private repos | yes | OK (Actions minutes limited) |
+| ClamAV | open source (GPL-2.0) | yes (use as a separate service; no linking into our code needed) | **Does not fit the current hosting:** needs ≈ 3–4 GB RAM and a running daemon. Not possible in serverless functions (Vercel/Cloudflare/Supabase Edge) |
+
+**Free options for CV malware scanning** (none activated; the quarantine heuristic stays and is **not equivalent to antivirus scanning**):
+1. **Scan on download (recommended interim):** CVs are only served as downloads (attachment, sandbox CSP). The admin's operating-system antivirus scans them, e.g. Microsoft Defender on Windows (free, built in). Organisational rule: open CVs only on a device with up-to-date antivirus.
+2. **ClamAV on a device of the salon** (PC/NAS, free): a small script with the admin's session fetches new CVs, scans them and reports the result back to the existing `cv_scan_status`. Operational effort; no cloud costs.
+3. **Free cloud VMs** (e.g. Oracle Cloud "Always Free" with enough RAM) could run `clamd` as a service. Account terms, data location (GDPR) and reliability must be checked first. Not recommended without approval.
+4. Paid APIs (VirusTotal premium etc.) are excluded by the zero-cost rule; the free VirusTotal API forbids commercial use and shares files — **not suitable** for CVs.
+
+### 22.14 Proposed Step 9 — Payroll preparation, compensation, deductions
+- Versioned pay models per employee (Step 5 `employee_compensation`: hourly or monthly), effective dates, minimum-wage check against the current MiLoG rate (configurable, not hard-coded).
+- Monthly payroll **preparation** from closed working-time accounts: payable hours, credited absences (Entgeltfortzahlung rules configurable), approved overtime (pay out or carry, per decision), surcharges only if contractually defined.
+- Adjustments (bonus, advance, deduction) with reason, four-eyes approval, period close and reopening as in Step 8.
+- **No tax/social-security calculation** (Lohnsteuer, SV): export for the tax advisor (DATEV-compatible CSV prepared; free), report-only retention per § 41 EStG / § 147 AO.
+- Staff view of their own figures (`payroll.view_own`), strict isolation, MFA for all payroll actions.

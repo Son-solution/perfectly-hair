@@ -1,7 +1,7 @@
 # Handover checklist — open items before delivery
 
 Living list of everything that must be done before the project is handed to the salon.
-Update it whenever an item is completed or a new gap appears. Last update: 2026-12-04 (after Phase 5B Step 7).
+Update it whenever an item is completed or a new gap appears. Last update: 2026-12-05 (after Phase 5B Step 8).
 
 ## A. Needed from the owner
 - [ ] Impressum data: owner name, e-mail, USt-IdNr. or Kleinunternehmer status, Handwerkskammer, Betriebsnummer
@@ -19,6 +19,8 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 - [ ] Accept unsolicited applications? (database default: yes, as the Karriere text says)
 - [ ] Real job vacancies (title, description, requirements, type, deadline) — none are invented
 - [ ] Who besides the owner may see applications (`applications.manage`)?
+- [ ] Attendance rules: tolerance for late arrival / early departure, credit for salon closures and "Sonstige" absences, which admins/managers record their own time
+- [ ] Legal confirmation of the working-time assumptions and retention periods (docs/PHASE_5B_ARCHITECTURE.md §22.6, §22.9)
 - [ ] Is the salon closed on public holidays (Hessen)? Database: `locations.closed_on_public_holidays`, currently NULL = treated as closed
 - [ ] Online-booking rules (only needed if online booking is switched on later): minimum notice, maximum advance days, slot interval
 - [ ] Real photos of salon and work (optional; stock images are labelled "Symbolbild")
@@ -26,6 +28,9 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 - [ ] Staff list (names + e-mails) for account invitations
 
 ## B. Accounts / services (set up by the developer or owner, owned by the salon)
+- [x] Hosting: the owner has a paid Vercel plan (commercial use allowed). Keep usage within the included limits; no plan upgrade
+- [ ] Supabase Free: avoid the 7-day inactivity pause; set up regular manual backups (no automatic backups on Free)
+- [ ] CV antivirus: organisational rule "open CVs only on a device with current antivirus" or ClamAV on a salon device (docs §22.13)
 - [ ] Supabase project, region **Frankfurt (eu-central-1)**, owned by the salon or developer, not by the assistant
 - [ ] Resend account + API key (e-mail sending)
 - [ ] Domain + DNS records (website and e-mail sender: SPF / DKIM)
@@ -65,7 +70,7 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 - [x] **Job application form (/karriere)** → vacancies, applications, private CV bucket (PDF only, signature check, quarantine), logged downloads, admin "Bewerbungen" (Step 7). Open: e-mail notice (Step 10), Turnstile keys + privacy version (B), virus scanner (C11 in BACKLOG)
 - [x] **Request form ("Termin anfragen & Rückruf erhalten")** → `customers` + `appointments` (status requested), admin Termine → Anfragen, Turnstile, rate limit, duplicate check, server validation (Step 6). Open: e-mail to the salon (Step 10), Turnstile keys (B)
 - [ ] Notification centre with real data (Realtime)
-- [ ] Attendance with server time, no offline clocking; audit log for every admin write
+- [x] Attendance with server time, no offline clocking; corrections with originals kept; monthly accounts; audit (Step 8)
 - [x] Walk-in rule (Herren Friday/Saturday) also enforced on the server (Steps 2 + 6, database)
 - [ ] Remove the dashboard preview gate once auth protects the routes
 

@@ -99,9 +99,22 @@ export async function AdminOverviewLive() {
             </ul>
           )}
         </Card>
-        <Card title="Zeiterfassung & Umsatz">
-          <p className="text-sm text-dash-muted">Anwesenheit, Arbeitszeiten und Lohnvorbereitung folgen mit den nächsten Schritten (Zeiterfassung, Lohn). Es werden hier keine geschätzten Werte angezeigt.</p>
-        </Card>
+        {d.attendance ? (
+          <Card title="Anwesenheit jetzt" description="Selbst gestempelt (Serverzeit)" action={<Link href="/admin/attendance" className={btn("ghost", "sm")}>Details</Link>} padded={false}>
+            {d.attendance.length === 0 ? <div className="p-5"><EmptyState title="Keine aktiven Mitarbeiter" /></div> : (
+              <ul className="divide-y divide-dash-border">
+                {d.attendance.slice(0, 8).map((a) => (
+                  <li key={a.id} className="flex items-center justify-between gap-3 px-5 py-3">
+                    <div><p className="text-sm">{a.name}</p><p className="text-xs text-dash-muted">{a.since ? `seit ${time.format(new Date(a.since))}` : a.shiftStart ? `Schicht ab ${a.shiftStart.slice(0, 5)}` : "kein Dienst"}{a.late ? " · verspätet" : ""}{a.missingCheckout ? " · Ausstempeln fehlt" : ""}</p></div>
+                    <Badge tone={a.state === "arbeitet" ? "solid" : a.state === "pause" ? "dashed" : "muted"}>{a.state === "arbeitet" ? "Eingestempelt" : a.state === "pause" ? "Pause" : "Nicht eingestempelt"}</Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        ) : (
+          <Card title="Umsatz"><p className="text-sm text-dash-muted">Lohn- und Umsatzwerte folgen mit Schritt 9. Es werden keine geschätzten Werte angezeigt.</p></Card>
+        )}
       </div>
     </>
   );

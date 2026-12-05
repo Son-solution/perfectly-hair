@@ -4,6 +4,8 @@ import { addDays } from "@/features/appointments/dates";
 import { listMyAppointments } from "@/features/appointments/repository";
 import { getAuthContext } from "@/features/auth/session";
 import { getPlannedDays } from "@/features/staff/repository";
+import { TimeClockLive } from "@/components/dashboard/attendance/TimeClockLive";
+import { getMyAttendance } from "@/features/attendance/repository";
 import { requestNow, salonToday } from "@/features/staff/time";
 
 const time = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -21,9 +23,11 @@ export async function StaffOverviewLive() {
   const access = ctx.enabled ? ctx.access : null;
   const today = salonToday();
   const now = requestNow();
-  const [{ appointments, mayDecide }, plan] = await Promise.all([
+  const canClock = !!access?.employeeId && access.permissions.includes("attendance.track_own");
+  const [{ appointments, mayDecide }, plan, clock] = await Promise.all([
     listMyAppointments(today, addDays(today, 90)),
     access?.employeeId ? getPlannedDays(access.employeeId, addDays(today, 1), addDays(today, 14)) : Promise.resolve([]),
+    canClock ? getMyAttendance(access!.employeeId!, today) : Promise.resolve(null),
   ]);
   const todays = appointments.filter((a) => a.startsAt && berlinDate.format(new Date(a.startsAt)) === today && a.status !== "cancelled" && a.status !== "rejected");
   const pending = appointments.filter((a) => a.status === "requested");
@@ -35,10 +39,11 @@ export async function StaffOverviewLive() {
     <>
       <PageHeader eyebrow={fmtDay(today, { weekday: "long", day: "numeric", month: "long" })} title={first ? `Hallo ${first}.` : "Hallo."} description="Dein Tag im Überblick – nur deine eigenen Termine." />
       <div className="grid gap-4 xl:grid-cols-[1.2fr_1fr]">
-        <Card title="Zeiterfassung">
-          <p className="text-sm text-dash-muted">Die Zeiterfassung wird im nächsten Schritt angebunden (mit Serverzeit). Bis dahin wird hier nichts gestempelt oder simuliert.</p>
-          <Link href="/staff/schedule" className={`${btn("ghost", "sm")} mt-3`}>Dienstplan ansehen →</Link>
-        </Card>
+        <div>
+          {clock ? <TimeClockLive {...clock} today={today} employeeId={access!.employeeId!} variant="compact" />
+            : <Card title="Zeiterfassung"><p className="text-sm text-dash-muted">Für dein Konto ist keine Zeiterfassung freigeschaltet.</p></Card>}
+          <Link href="/staff/attendance" className={btn("ghost", "sm")}>Verlauf & Korrekturanträge →</Link>
+        </div>
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <Stat label="Termine heute" value={todays.length} hint="ohne Stornos" emphasis />

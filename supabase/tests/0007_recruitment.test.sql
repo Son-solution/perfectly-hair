@@ -16,7 +16,7 @@ end $$;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(103);
+select plan(105);
 
 select set_config('request.jwt.claims', '', true);
 insert into public.employees (id, first_name, last_name, email) values
@@ -64,7 +64,7 @@ select set_eq($$select p.proname::text collate "default" from pg_proc p join pg_
                 where n.nspname in ('public', 'private', 'audit') and has_function_privilege('anon', p.oid, 'execute')$$,
   $$values ('cv_upload_allowed')$$, 'S3 anon executes only the upload-slot check (private schema, not exposed by the API)');
 select set_eq($$select p.proname::text collate "default" from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-                where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')$$,
+                where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute') and p.proname not in ('attendance_clock', 'attendance_state', 'request_attendance_correction', 'decide_attendance_correction', 'withdraw_attendance_correction', 'attendance_days', 'working_time_month', 'close_working_time_month', 'reopen_working_time_month', 'add_working_time_adjustment', 'attendance_board', 'attendance_retention_candidates')$$,
   $$values ('admin_audit_feed'), ('admin_revoke_sessions'), ('audit_account_event'), ('my_access'), ('leave_balance'), ('request_leave'),
            ('record_absence'), ('cancel_leave'), ('decide_leave'), ('set_work_schedule'), ('employee_schedule'), ('employee_accounts'),
            ('appointment_conflicts'), ('search_customers'), ('customer_duplicates'), ('merge_customers'), ('anonymize_customer'),
@@ -325,7 +325,8 @@ select public.application_action((select id from public.job_applications where l
 select throws_ok($$select public.convert_application_to_employee((select id from public.job_applications where last_name = 'Doppelt'), '{"confirm":true}')$$,
   'P0001', 'UEBERNAHME: Es gibt bereits einen Mitarbeiter mit dieser E-Mail-Adresse.', 'C8 no second employee for an existing e-mail');
 reset role;
-select ok((select count(*) = 1 from audit.log where action = 'application_converted'), 'C9 conversion is audited');
+select ok((select count(*) = 1 from audit.log where action = 'application_converted' and record_id = (select id::text from public.job_applications where last_name = 'Bewerberin')),
+  'C9 conversion is audited');
 
 -- -------------------------------------------------------------------------------------
 -- R. Retention + erasure
@@ -403,6 +404,10 @@ set local role anon;
 select set_config('request.jwt.claims', '{"role":"anon"}', true);
 select is((select privacy_notice_version from public.booking_settings limit 1), null, 'I5 appointment form: privacy-notice version readable, not configured');
 reset role;
+
+-- person references (fix 20261204191000)
+select lives_ok($$delete from auth.users where id = 'a0000000-0000-4000-8000-000000000071'$$, 'F1 deleting a recruiter with application history works');
+select ok((select count(*) >= 1 and bool_and(actor_id is null) from public.job_application_events where action = 'status'), 'F2 the history stays, the actor reference is emptied');
 
 select * from finish();
 rollback;

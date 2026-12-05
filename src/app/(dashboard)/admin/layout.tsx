@@ -41,7 +41,7 @@ async function AdminFrame({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Real data (RLS decides what the signed-in admin may see). Attendance badges follow with Step 8. */
+/** Real data (RLS decides what the signed-in admin may see). */
 async function liveFrame(): Promise<{ badges: Record<string, number>; notifications: NotificationItem[] }> {
   const d = await getAdminLiveData(salonToday());
   const berlin = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -61,7 +61,7 @@ async function liveFrame(): Promise<{ badges: Record<string, number>; notificati
     })),
   ].sort((a, b) => b.at.localeCompare(a.at));
   return {
-    badges: { "/admin/callbacks": d.requests.length, "/admin/applications": d.applications.length, "/admin/leave": pendingLeave.length },
+    badges: { "/admin/callbacks": d.requests.length, "/admin/applications": d.applications.length, "/admin/leave": pendingLeave.length, "/admin/attendance": d.openCorrections },
     notifications,
   };
 }

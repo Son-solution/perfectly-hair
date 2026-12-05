@@ -3,7 +3,7 @@
 Living list. Every feature that was deferred, prepared without UI, or is still running on demo
 data. Ordered by phase; items move to "done" only after implementation + tests.
 
-Last update: 2026-12-04 (after Step 7).
+Last update: 2026-12-05 (after Step 8).
 
 ## A. Final dashboard integration phase (deferred by owner decision 2026-12-04)
 | # | Feature | Prepared in | State |
@@ -24,12 +24,15 @@ Last update: 2026-12-04 (after Step 7).
 | A17 | Service durations per audience maintained in the catalogue (needed for online slot booking) | Step 3 | all NULL, admin enters duration on confirmation |
 | A18 | Interview calendar invitation / several interviews per application | Step 7 | one interview (date, time, note) |
 | A19 | Overview cards for attendance, revenue and reports on real data | Step 7 (placeholders) | Steps 8–9 |
+| A21 | XLSX/PDF exports (exceljs, pdf-lib — MIT, free) for attendance and later payroll | Step 8 | CSV available |
+| A22 | Realtime refresh of the attendance board | Step 8 | refresh on reload |
+| A23 | Overnight shifts in the schedule (Step 5) | Step 8 | stamps may cross midnight; plans may not |
+| A24 | JArbSchG weekly checks (40 h, 5-day week) automated | Step 8 | manual review |
 | A20 | Optional automatic cancellation of open appointments when a customer requests erasure | Step 6/7 | owner decision; today: cancel first, then anonymise |
 
 ## B. Later implementation steps (planned)
 | # | Feature | Step |
 | --- | --- | --- |
-| B1 | Attendance / time clock with server time, corrections, requests | 8 |
 | B2 | Payroll preparation, adjustments, period close, exports | 9 |
 | B3 | Notifications (in-app, Realtime), e-mail outbox (Resend), internal messaging, announcements | 10 |
 | B4 | CMS (pages, sections, media, gallery, navigation) | 11 |
@@ -49,9 +52,13 @@ Last update: 2026-12-04 (after Step 7).
 | C8 | Vercel production environment variables; never set test variables there |
 | C9 | Cloudflare Turnstile site + keys (`NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`); public request form stays disabled until then |
 | C10 | Datenschutz text for appointment requests AND applications (Turnstile, data, legal basis Art. 6 (1) b, optional marketing / talent-pool consent); then set both privacy-notice versions in the dashboard |
-| C11 | Virus scanning of uploaded CVs (today: signature checks + quarantine heuristic only) — decide on a free self-hosted scanner or a paid service |
+| C11 | Virus scanning of uploaded CVs (today: signature checks + quarantine heuristic only, NOT equivalent to antivirus). Free options in docs §22.13: OS antivirus on download (interim), ClamAV on a salon device; ClamAV does not fit serverless hosting |
+| C13 | Hosting: owner has a **paid Vercel plan** (commercial use allowed) — keep usage within its included limits, no upgrade (docs §22.13) |
+| C14 | Supabase Free pauses after 7 days without activity and has no automatic backups: keep-alive (regular use / weekly request) + manual backup exports |
+| C15 | Attendance owner/legal decisions: late/early tolerance, salon-closure credit, credit for "Sonstige" absences, averaging assumption (Mon–Sat), retention periods (ArbZG § 16, MiLoG § 17, § 41 EStG), which admins record their own time (`attendance.track_own`) |
 | C12 | Recruitment owner decisions: retention period after rejection (proposal 6 months), talent-pool duration, unsolicited applications yes/no, who gets `applications.manage` |
 
 ## Done
-- Steps 1–7 (see docs/PHASE_5B_ARCHITECTURE.md §14–21).
+- Steps 1–8 (see docs/PHASE_5B_ARCHITECTURE.md §14–22).
+- Former B1 (attendance) — Step 8.
 - Former A12 (request inbox), A13 (overview tiles), A15 (staff decision toggles), B6 (job applications) — Step 7.
