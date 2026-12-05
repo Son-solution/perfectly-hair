@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createClient } from "@supabase/supabase-js";
+import ExcelJS from "exceljs";
 import { safeNext } from "../../src/features/auth/redirect.ts";
 
 if (!globalThis[Symbol.for("ph.e2e.testClock")]) throw new Error("ABORT: start with --import ./supabase/scripts/test-clock.mjs and E2E_TEST_CLOCK=1");
@@ -311,16 +312,18 @@ async function main() {
     (select count(*) from public.job_applications)::int ja, (select count(*) from public.job_vacancies)::int jv,
     (select count(*) from storage.objects where bucket_id = 'applications')::int cv,
     (select count(*) from public.attendance_sessions)::int att,
+    (select count(*) from public.payroll_records)::int pay,
+    (select row_to_json(r)::text from (select dual_approval_required, single_admin_mode, single_admin_reason, hourly_pay_credited from public.payroll_settings) r) ps,
     (select mode::text from public.booking_settings limit 1) mode, (select privacy_notice_version from public.booking_settings limit 1) bpriv,
     (select row_to_json(r)::text from (select unsolicited_enabled, privacy_notice_version, retention_months, keep_on_file_months from public.recruitment_settings) r) rs,
     now()::text started`);
   if (pre[0]?.c !== 0 || pre[0]?.a !== 0) throw new Error("ABORT: customers or appointments exist – this test only runs on an empty database");
-  if (pre[0]?.ja !== 0 || pre[0]?.jv !== 0 || pre[0]?.att !== 0) throw new Error("ABORT: applications, vacancies or attendance records exist – this test only runs on an empty database");
+  if (pre[0]?.ja !== 0 || pre[0]?.jv !== 0 || pre[0]?.att !== 0 || pre[0]?.pay !== 0) throw new Error("ABORT: applications, vacancies, attendance or payroll records exist – this test only runs on an empty database");
   // CV files without any application can only be leftovers of an interrupted earlier test run;
   // they are removed by this run through the authorised clean-up (admin session + storage policy).
   runInfo.orphanCvAtStart = pre[0]?.cv ?? 0;
   if (runInfo.orphanCvAtStart) console.log(`note: ${runInfo.orphanCvAtStart} orphaned CV file(s) from an interrupted earlier run – removed by this run's authorised clean-up`);
-  runInfo.startedAt = pre[0].started; runInfo.bookingMode = pre[0].mode; runInfo.bookingPrivacy = pre[0].bpriv ?? null; runInfo.recruitment = JSON.parse(pre[0].rs);
+  runInfo.startedAt = pre[0].started; runInfo.bookingMode = pre[0].mode; runInfo.bookingPrivacy = pre[0].bpriv ?? null; runInfo.recruitment = JSON.parse(pre[0].rs); runInfo.payroll = JSON.parse(pre[0].ps);
   check("database has no customers, appointments, applications, vacancies or CV files before the test", true);
   for (const [value, expect] of [["/admin", "/admin"], ["/staff/leave?x=1", "/staff/leave?x=1"], ["https://evil.example", "F"], ["//evil.example", "F"], ["/\\evil.example", "F"], ["/%2F%2Fevil.example", "F"], ["/anmelden", "F"], ["javascript:alert(1)", "F"], ["/admin/../../evil", "/evil".startsWith("/admin") ? "x" : "F"]]) {
     check(`safeNext(${JSON.stringify(value)}) is safe`, safeNext(value, "F") === expect, safeNext(value, "F"));
@@ -908,6 +911,87 @@ async function main() {
   const pgSt8 = await get(st5, "/staff", { ua: UA_MOBILE });
   check("staff overview (mobile) with the live time clock", pgSt8.status === 200 && pgSt8.text.includes("Arbeitsbeginn") && pgSt8.text.includes("Korrekturanträge"), String(pgSt8.status));
 
+  // ------------------------------------------------------------------ Step 9
+  section("Step 9: payroll preparation, approvals, exports");
+  await assertClock("step 9");
+  const L = (a) => `/api/lohn/${a}`;
+  const prevMonth = (() => { const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 10); })();
+  const stLohn = await post(st5, L("vorbereiten"), { json: { employeeId: staffEmp, month: prevMonth } });
+  check("staff cannot prepare payroll (403)", stLohn.status === 403, String(stLohn.status));
+  const stPay = await get(st5, "/admin/payroll");
+  check("staff opening payroll is sent to the staff area", stPay.redirect?.startsWith("/staff") || stPay.status === 403, `${stPay.status} ${stPay.redirect}`);
+  const noAcc = await post(sa.jar, L("vorbereiten"), { json: { employeeId: staffEmp, month: prevMonth } });
+  check("no payroll from an open working-time account", noAcc.status === 409, `${noAcc.status} ${noAcc.data?.message ?? ""}`);
+  const closePrev = await post(sa.jar, Z("monat-abschliessen"), { json: { employeeId: staffEmp, month: prevMonth, note: "E2E" } });
+  check("previous month's working-time account closed", closePrev.status === 200, `${closePrev.status} ${closePrev.data?.message ?? ""}`);
+  const comp = await post(sa.jar, L("verguetung"), { json: { employeeId: staffEmp, validFrom: prevMonth, payType: "stundenlohn", hourlyRateCents: 1500,
+    monthlySalaryCents: null, overtimeRateCents: null, contractMinutesMonth: null, reference: "E2E Testvertrag" } });
+  check("compensation agreement (hourly 15,00 €) saved", comp.status === 200, `${comp.status} ${comp.data?.message ?? ""}`);
+  const [pr1, pr2] = await Promise.all([post(sa.jar, L("vorbereiten"), { json: { employeeId: staffEmp, month: prevMonth } }), post(sa.jar, L("vorbereiten"), { json: { employeeId: staffEmp, month: prevMonth } })]);
+  const recCnt = await sqlRetry(`select count(*)::int n from public.payroll_records where employee_id = '${staffEmp}' and month = '${prevMonth}'`);
+  check("CONCURRENT preparation: exactly one payroll record", pr1.status === 200 && pr2.status === 200 && recCnt[0]?.n === 1 && pr1.data?.id === pr2.data?.id, `${pr1.status}/${pr2.status} ${JSON.stringify(recCnt)}`);
+  const recId = pr1.data?.id;
+  const evilFormula = '=HYPERLINK("http://evilFormula.example","klick")';
+  const bonus = await post(sa.jar, L("posten"), { json: { employeeId: staffEmp, month: prevMonth, kind: "leistungsbonus", amountCents: 10000, reason: evilFormula, internalNote: "E2E intern" } });
+  check("bonus recorded (amount, period, reason)", bonus.status === 200, `${bonus.status} ${bonus.data?.message ?? ""}`);
+  const ded = await post(sa.jar, L("posten"), { json: { employeeId: staffEmp, month: prevMonth, kind: "abzug", amountCents: 500, reason: "Abzug ohne Grundlage" } });
+  check("deduction without legal basis refused", ded.status === 400, `${ded.status} ${ded.data?.message ?? ""}`);
+  const selfItem = await post(sa.jar, L("posten-freigeben"), { json: { id: bonus.data?.id } });
+  check("creator cannot approve their own item", selfItem.status === 409, `${selfItem.status} ${selfItem.data?.message ?? ""}`);
+  const adItem = await post(ad.jar, L("posten-freigeben"), { json: { id: bonus.data?.id } });
+  check("second person approves the item", adItem.status === 200, `${adItem.status} ${adItem.data?.message ?? ""}`);
+  const sub = await post(sa.jar, L("einreichen"), { json: { id: recId } });
+  check("payroll submitted for review", sub.status === 200, `${sub.status} ${sub.data?.message ?? ""}`);
+  const selfApp = await post(sa.jar, L("freigeben"), { json: { id: recId } });
+  check("preparer cannot approve (four-eyes)", selfApp.status === 409, `${selfApp.status} ${selfApp.data?.message ?? ""}`);
+  const app1 = await post(ad.jar, L("freigeben"), { json: { id: recId } });
+  check("first approval by a second person (dual approval stays in review)", app1.status === 200 && app1.data?.status === "in_pruefung", `${app1.status} ${JSON.stringify(app1.data)}`);
+  const adCfg = await post(ad.jar, L("einstellungen"), { json: { dualApproval: true, singleAdminMode: true, singleAdminReason: "E2E nur zwei Personen", hourlyPayCredited: true } });
+  check("only the owner changes approval rules", adCfg.status === 403, String(adCfg.status));
+  const saCfg = await post(sa.jar, L("einstellungen"), { json: { dualApproval: true, singleAdminMode: true, singleAdminReason: "E2E: keine dritte berechtigte Person", hourlyPayCredited: true } });
+  check("owner enables the audited single-admin mode", saCfg.status === 200, `${saCfg.status} ${saCfg.data?.message ?? ""}`);
+  const app2 = await post(sa.jar, L("freigeben"), { json: { id: recId, note: "E2E Einzelfreigabe nach Prüfung" } });
+  check("second approval in single-admin mode (MFA + justification)", app2.status === 200 && app2.data?.status === "freigegeben", `${app2.status} ${JSON.stringify(app2.data)}`);
+  const fin = await post(sa.jar, L("abschliessen"), { json: { id: recId } });
+  check("payroll finalized", fin.status === 200, `${fin.status} ${fin.data?.message ?? ""}`);
+  const afterFin = await post(sa.jar, L("vorbereiten"), { json: { employeeId: staffEmp, month: prevMonth } });
+  check("finalized payroll is not recalculated", afterFin.status === 409, String(afterFin.status));
+  const finRow = await sqlRetry(`select preliminary_gross_cents::int g, gross_items_cents::int b, status::text s from public.payroll_records where id = '${recId}'`);
+  check("preliminary gross = bonus (no hours), status abgeschlossen", finRow[0]?.g === 10000 && finRow[0]?.b === 10000 && finRow[0]?.s === "abgeschlossen", JSON.stringify(finRow));
+  const csvItems = await get(sa.jar, `/api/lohn/export?art=posten&format=csv&monat=${prevMonth}`);
+  check("CSV export neutralises formula injection", csvItems.status === 200 && csvItems.text.includes(`"'=HYPERLINK`) && !csvItems.text.includes(`;"=HYPERLINK`), `${csvItems.status} ${csvItems.text.slice(0, 120)}`);
+  const xr = await fetch(`${APP}/api/lohn/export?art=posten&format=xlsx&monat=${prevMonth}`, { headers: { cookie: sa.jar.header(), "user-agent": UA_DESKTOP } });
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(await xr.arrayBuffer()));
+  const cells = []; wb.worksheets[0].eachRow((row) => row.eachCell((c) => cells.push(c.value)));
+  check("Excel export neutralises formula injection (no formula cells)", xr.status === 200 && cells.some((v) => typeof v === "string" && v.startsWith("'=HYPERLINK")) && !cells.some((v) => v && typeof v === "object" && "formula" in v), `${xr.status} ${cells.length}`);
+  const pdfAdm = await fetch(`${APP}/api/lohn/export?art=monat&format=pdf&monat=${prevMonth}`, { headers: { cookie: sa.jar.header(), "user-agent": UA_DESKTOP } });
+  const pdfHead = Buffer.from(await pdfAdm.arrayBuffer()).subarray(0, 5).toString("latin1");
+  check("PDF monthly report generated on demand", pdfAdm.status === 200 && pdfHead === "%PDF-", `${pdfAdm.status} ${pdfHead}`);
+  const stBefore = await get(st5, `/api/lohn/export?art=mitarbeiter&format=pdf&monat=${prevMonth}&mitarbeiter=${staffEmp}`);
+  check("staff see nothing before release", stBefore.status === 404, String(stBefore.status));
+  const rel = await post(sa.jar, L("mitarbeiter-freigeben"), { json: { id: recId } });
+  check("summary released to the employee", rel.status === 200, String(rel.status));
+  const stPage9 = await get(st5, "/staff/compensation", { ua: UA_MOBILE });
+  check("staff page (mobile): own released summary, marked as not a payslip, no internal note", stPage9.status === 200 && stPage9.text.includes("Keine Lohnabrechnung") && stPage9.text.includes("100,00 €") && !stPage9.text.includes("E2E intern"), String(stPage9.status));
+  const stPdf = await fetch(`${APP}/api/lohn/export?art=mitarbeiter&format=pdf&monat=${prevMonth}&mitarbeiter=${staffEmp}`, { headers: { cookie: st5.header(), "user-agent": UA_DESKTOP } });
+  check("staff download their own summary (PDF)", stPdf.status === 200 && Buffer.from(await stPdf.arrayBuffer()).subarray(0, 5).toString("latin1") === "%PDF-", String(stPdf.status));
+  const stOther = await get(st5, `/api/lohn/export?art=mitarbeiter&format=pdf&monat=${prevMonth}&mitarbeiter=${c2.data?.id}`);
+  check("staff cannot export colleagues", stOther.status === 403, String(stOther.status));
+  const stMonth = await get(st5, `/api/lohn/export?art=monat&format=csv&monat=${prevMonth}`);
+  check("staff cannot export the monthly report", stMonth.status === 403, String(stMonth.status));
+  const stRest = await rest(stTok5, "payroll_records?select=id");
+  check("REST: staff read no payroll tables", Array.isArray(stRest.body) && stRest.body.length === 0, JSON.stringify(stRest.body).slice(0, 80));
+  const hand = await get(sa.jar, `/api/lohn/export?art=uebergabe&format=csv&monat=${prevMonth}`);
+  const handRow = await sqlRetry(`select status::text s from public.payroll_records where id = '${recId}'`);
+  check("accountant handover (configurable columns) marks the record as exported", hand.status === 200 && hand.text.includes("Vorlaeufiges_Brutto") && handRow[0]?.s === "exportiert", `${hand.status} ${JSON.stringify(handRow)}`);
+  const logs = await sqlRetry(`select count(*)::int n from audit.access_log where action = 'payroll_export' and occurred_at >= '${runInfo.startedAt}'::timestamptz`);
+  check("every payroll export is recorded", logs[0]?.n >= 6, JSON.stringify(logs));
+  const reopenAcc = await post(sa.jar, Z("monat-oeffnen"), { json: { employeeId: staffEmp, month: prevMonth, reason: "E2E Nachtrag nach Lohnabschluss" } });
+  const flag = await sqlRetry(`select review_required r from public.payroll_records where id = '${recId}'`);
+  check("reopening the working-time account flags the finalized payroll for review", reopenAcc.status === 200 && flag[0]?.r === true, `${reopenAcc.status} ${JSON.stringify(flag)}`);
+  const pgPay = await get(sa.jar, `/admin/payroll?monat=${prevMonth.slice(0, 7)}&mitarbeiter=${staffEmp}`);
+  check("admin payroll page with real data (overview, detail, legal notice)", pgPay.status === 200 && pgPay.text.includes("Lohnvorbereitung – keine Lohnabrechnung") && pgPay.text.includes("Vorläufiges Bruttoentgelt"), String(pgPay.status));
+
   // termination closes access, even for previously issued tokens
   const stRefresh5 = st5.session().refresh_token;
   const term = await post(sa.jar, P("beenden"), { json: { id: staffEmp, endDate: "2026-12-31", reason: "E2E Austritt" } });
@@ -964,6 +1048,8 @@ async function cleanup() {
       delete from public.job_applications where received_at >= ${since} or intake <> 'vollstaendig';
       delete from public.job_vacancies where created_at >= ${since};
       delete from private.cv_access_grants;
+      ${runInfo.payroll ? `update public.payroll_settings set dual_approval_required = ${runInfo.payroll.dual_approval_required}, single_admin_mode = ${runInfo.payroll.single_admin_mode},
+        single_admin_reason = ${q(runInfo.payroll.single_admin_reason)}, hourly_pay_credited = ${runInfo.payroll.hourly_pay_credited}, single_admin_enabled_by = null, single_admin_enabled_at = null;` : ""}
       delete from private.cv_upload_slots;
       ${rsOrig ? `update public.recruitment_settings set unsolicited_enabled = ${rsOrig.unsolicited_enabled}, privacy_notice_version = ${q(rsOrig.privacy_notice_version)},
         retention_months = ${rsOrig.retention_months ?? "null"}, keep_on_file_months = ${rsOrig.keep_on_file_months ?? "null"},
@@ -989,6 +1075,8 @@ async function cleanup() {
       (select count(*) from private.cv_access_grants)::int cv_grants, (select count(*) from private.cv_upload_slots)::int cv_slots,
       (select count(*) from public.attendance_sessions)::int att_sessions, (select count(*) from public.attendance_corrections)::int att_corrections,
       (select count(*) from public.working_time_adjustments)::int wt_adjustments, (select count(*) from public.working_time_accounts)::int wt_accounts,
+      (select count(*) from public.payroll_records)::int pay_records, (select count(*) from public.payroll_items)::int pay_items,
+      (select count(*) from public.employee_compensation)::int compensation, (select single_admin_mode from public.payroll_settings) single_admin,
       (select privacy_notice_version from public.recruitment_settings) recruitment_privacy, (select privacy_notice_version from public.booking_settings limit 1) booking_privacy`);
   const l = left[0] ?? {};
   check("clean-up: no auth users, identities, sessions, refresh tokens or MFA factors left",
@@ -996,6 +1084,8 @@ async function cleanup() {
   check("clean-up: no profiles, employees, invitations, overrides or rate-limit rows left",
     l.profiles === 0 && l.employees === 0 && l.invitations === 0 && l.overrides === 0 && l.rate_limits === 0 && l.storage_objects === 0 && l.leave_requests === 0 && l.schedules === 0
     && l.customers === 0 && l.appointments === 0 && l.notification_events === 0 && (!runInfo.bookingMode || l.booking_mode === runInfo.bookingMode), JSON.stringify(l));
+  check("clean-up: no payroll records, items or compensation left; approval rules restored",
+    l.pay_records === 0 && l.pay_items === 0 && l.compensation === 0 && l.single_admin === (runInfo.payroll?.single_admin_mode ?? false), JSON.stringify(l));
   check("clean-up: no attendance sessions, corrections or working-time records left",
     l.att_sessions === 0 && l.att_corrections === 0 && l.wt_adjustments === 0 && l.wt_accounts === 0, JSON.stringify(l));
   check("clean-up: no applications, vacancies, CV files, grants or upload slots left; privacy settings restored",

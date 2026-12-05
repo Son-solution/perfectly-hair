@@ -3,8 +3,30 @@ import { fmtDuration, fmtEuro, monthTotals, payrollPreview } from "@/features/da
 import { can } from "@/features/dashboard/permissions";
 import { DEMO, DEMO_STAFF_ID, getEmployee, getOwnPayroll, listAttendanceForEmployee } from "@/features/dashboard/repository";
 
+import { MyCompensationLive } from "@/components/dashboard/payroll/MyCompensationLive";
+import { authEnabled } from "@/features/auth/config";
+import { getAuthContext } from "@/features/auth/session";
+import { getMySummaries } from "@/features/payroll/repository";
+
+/** Real data (Supabase Auth): own released summaries only. */
+async function LiveCompensation() {
+  const ctx = await getAuthContext();
+  const access = ctx.enabled ? ctx.access : null;
+  if (!access?.employeeId || !access.permissions.includes("payroll.view_own")) {
+    return <PageHeader title="Vergütung" description="Diese Ansicht ist für dich nicht freigeschaltet." />;
+  }
+  const summaries = await getMySummaries();
+  return (
+    <>
+      <PageHeader eyebrow="Mein Bereich · vertraulich" title="Meine Vergütung" description="Freigegebene Übersichten deiner Abrechnungsvorbereitung – nur deine eigenen Werte." />
+      <MyCompensationLive summaries={summaries} employeeId={access.employeeId} />
+    </>
+  );
+}
+
 /** Only the employee's OWN figures; another employee's pay is never loaded here. */
 export default async function StaffCompensationPage() {
+  if (authEnabled()) return <LiveCompensation />;
   const me = (await getEmployee(DEMO_STAFF_ID))!;
   if (!can(me.role, "payroll.view_own")) {
     return <PageHeader title="Vergütung" description="Diese Ansicht ist für dich nicht freigeschaltet." />;

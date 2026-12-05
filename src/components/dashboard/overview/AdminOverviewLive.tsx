@@ -113,7 +113,7 @@ export async function AdminOverviewLive() {
             )}
           </Card>
         ) : (
-          <Card title="Umsatz"><p className="text-sm text-dash-muted">Lohn- und Umsatzwerte folgen mit Schritt 9. Es werden keine geschätzten Werte angezeigt.</p></Card>
+          <Card title="Umsatz"><p className="text-sm text-dash-muted">Umsatzwerte erst nach Anbindung einer Kasse. Die Lohnvorbereitung finden Sie unter „Lohnvorbereitung“. Es werden keine geschätzten Werte angezeigt.</p></Card>
         )}
       </div>
     </>

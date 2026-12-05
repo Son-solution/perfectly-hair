@@ -2046,3 +2046,143 @@ The warnings never change recorded times, and breaks that were not taken are nev
 - Adjustments (bonus, advance, deduction) with reason, four-eyes approval, period close and reopening as in Step 8.
 - **No tax/social-security calculation** (Lohnsteuer, SV): export for the tax advisor (DATEV-compatible CSV prepared; free), report-only retention per § 41 EStG / § 147 AO.
 - Staff view of their own figures (`payroll.view_own`), strict isolation, MFA for all payroll actions.
+
+---
+
+## 23. Step 9 — Payroll preparation (Lohnvorbereitung) (APPLIED 2026-12-05)
+
+> **Not payroll accounting.** No income tax, no social insurance, no net pay, no submissions
+> (ELStAM, DEÜV), no official payslips. Output = **vorläufiges Bruttoentgelt** for review by the
+> payroll office / tax advisor ("Zur Prüfung durch die Lohnbuchhaltung").
+
+### 23.1 Files
+| Area | Files |
+| --- | --- |
+| Database | migration `20261204200000_payroll`, rollback, test `0009_payroll.test.sql` (75) |
+| API | `/api/lohn/[aktion]` (vorbereiten, monat-vorbereiten, ueberstunden, einreichen, freigeben, zurueck, abschliessen, mitarbeiter-freigeben, neu-eroeffnen, posten, posten-freigeben, posten-stornieren, verguetung, provision-anlegen, provision-freigeben, einstellungen, mindestlohn), `/api/lohn/export` |
+| UI | `src/features/payroll/{types,repository,export}.ts`, `src/components/dashboard/payroll/{PayrollAdminLive,MyCompensationLive}.tsx`, pages `/admin/payroll`, `/staff/compensation` |
+| Libraries | `exceljs@4.4.0` (MIT), `pdf-lib@1.17.1` (MIT) — free, commercial use allowed. `npm audit`: 2 moderate findings in `uuid@8` (dependency of exceljs, GHSA-w5hq-g745-h8pq: buffer bounds in v3/v5/v6 with `buf`). exceljs only calls `uuid.v4()` → not reachable; accepted, re-check on upgrade |
+
+### 23.2 Data model
+| Object | Purpose |
+| --- | --- |
+| `employee_compensation` (Step 5, extended) | versioned: hourly or fixed, `valid_from/to`, + `contract_seconds_month`, `overtime_rate_cents` (NULL = no overtime pay agreed), `agreement_reference`. A version used by an approved/finalized payroll can never be deleted, and its end can never move before that month |
+| `minimum_wage_rates` | MiLoG rates with effective dates; seeded 12,82 € (2025), 13,90 € (2026), 14,60 € (2027) with note "vor Nutzung prüfen" ⚖ |
+| `commission_agreements` | prepared: rate (basis points) on catalogue-price snapshots of completed appointments; approval by `commission.manage` (owner); **never booked automatically** (`commission_preview` only) |
+| `payroll_settings` | dual approval (default on), single-admin mode (off; needs reason, owner only), pro-rata method (calendar days), hourly: credited absences payable (on), CSV column mapping |
+| `payroll_records` | one current version per employee and month (unique index; versions keep history); snapshot of rates, hours (seconds), amounts (cents), calculation detail, warnings, approvals, finalization, export, release |
+| `payroll_items` | gross: Leistungsbonus, Provision, Sonderzahlung, Sonstige Zulage, Korrektur Vorperiode (±). Net side: Vorschuss (already paid), Abzug (requires a legal or contractual basis, always flagged for professional review), Sonstige Nettoposition. Reason mandatory, approval by a second person, voiding with reason, never deleted |
+| `payroll_events` | immutable history (calculated, submitted, approvals, single-admin approval, finalized, exported, released, reopened, item events) |
+| `working_time_adjustments.kind = 'ueberstunden_ausgezahlt'` | paid overtime booked out of the time account on finalization (next month) |
+
+### 23.3 Calculation rules (integer cents / seconds)
+- **Input:** only a **closed** working-time account (Step 8). Generation is locked per employee and month (advisory lock + unique index): parallel requests produce one record (E2E-verified).
+- **Rounding:** `div_round` = half a cent rounds up (symmetric for negatives), applied once per line: per rate group, per pro-rata share, per overtime line.
+- **Hourly:**
+  - payable seconds per rate period = actual (net) + credited absences (setting, default on: paid leave/sickness/holiday per the Step-8 credit rules);
+  - amount = seconds × rate / 3600.
+  - Rate changes in the month: split by the validity of the compensation versions.
+- **Fixed salary:**
+  - full month = full salary;
+  - partial month (start/end of employment or compensation change) = salary × covered calendar days / days of the month ⚖;
+  - **a negative time balance never reduces the salary**; credited absences are informational (already included in the salary).
+- **Overtime:**
+  - paid only if an overtime rate is agreed, and at most the overtime **approved** in Step 8 for the month;
+  - for hourly employees the overtime hours are already in the payable hours, so the agreed rate is a **supplement only**;
+  - on finalization the paid seconds are booked out of the time account (`ueberstunden_ausgezahlt`, next month) → no double counting.
+- **Totals:**
+  - preliminary gross = base + overtime pay + gross items;
+  - advances, deductions and other net items are listed **separately**, never subtracted from gross.
+- **Checks:**
+  - minimum wage per period (hourly rate, or fixed salary ÷ payable hours);
+  - apprentices are flagged for review instead of exempted automatically.
+
+**Warnings:**
+- **Blocking:** `ZEITKONTO_NICHT_ABGESCHLOSSEN`, `KEINE_VERGUETUNG`, `VERGUETUNG_UNVOLLSTAENDIG`, `POSTEN_UNGENEHMIGT`, `ABWEICHUNG_ZEITKONTO` (hourly: paid seconds ≠ closed account).
+- **Need a justification on approval:** `MINDESTLOHN_UNTERSCHRITTEN`, `MINDESTLOHN_AUSNAHME_PRUEFEN`, `FACHLICHE_PRUEFUNG`.
+- **Informational:** `ANTEILIG`, `NEGATIVER_SALDO_KEINE_KUERZUNG`, `UEBERSTUNDEN_OHNE_VEREINBARUNG`, `VERGUETUNGSART_GEWECHSELT`.
+
+**No automatic deductions** for lateness, negative balances, missed stamps, complaints or unapproved absences: nothing in the system creates a deduction. A deduction is only a manual item with a documented basis and a second person's approval.
+
+### 23.4 Calculation examples (from test 0009)
+| Case | Input | Result |
+| --- | --- | --- |
+| Hourly, rate change | 15,00 € until 15.11.; 16,00 € from 16.11.; 7,5 h (1.–15.), 8 h worked + 8 h vacation (16.–30.) | 7,5 h × 15 € = **112,50 €**; 16 h × 16 € = **256,00 €**; base **368,50 €** |
+| + bonus, advance, deduction | bonus 50 €, advance 200 € (paid 10.11.), deduction 10 € (Rückzahlungsvereinbarung) | preliminary gross **418,50 €**; net side: advances 200 €, deductions 10 € (flagged) |
+| Fixed, negative balance | 3.000 €/month, 4 h worked (plan much higher) | base **3.000,00 €** (no reduction), warning only |
+| Fixed + overtime | 2 h approved overtime, rate 25 €/h, 2 h paid | +**50,00 €** → **3.050,00 €**; −2 h booked out of the time account in the next month |
+| Minimum wage | 12,00 €/h in 2026 (min. 13,90 €) | flagged `MINDESTLOHN_UNTERSCHRITTEN`, approval only with justification |
+| Partial month | 3.100 €, employment from 16.11. | 3.100 € × 15/30 = **1.550,00 €** (`ANTEILIG`) |
+| Rounding | 27.000 s × 1.500 ct / 3.600 | exactly 11.250 ct; 0,5 ct → up; −0,5 ct → −1 ct |
+
+### 23.5 Workflow, separation of duties
+- **Status flow:** entwurf → in_pruefung (submit always recalculates; blocked by blocking warnings) → approval → freigegeben → abgeschlossen (**immutable**, trigger) → exportiert (accountant handover).
+- **Approval:**
+  - never by the preparer or submitter, never one's own payroll;
+  - dual approval (default) requires two different approvers.
+- **Single-admin mode:**
+  - only the owner (super admin) can enable it, with a mandatory reason;
+  - an approval in this mode needs MFA + a justification of at least 10 characters, and is recorded as `freigabe_einzeln`.
+- **Items:** may change only while the month is in draft; their approval needs a second person (or single-admin mode with justification).
+- **Corrections:**
+  - "Zurück in Entwurf" before finalization (approvals reset);
+  - after finalization only "Neue Version" (reason ≥ 10 characters): the finalized version stays unchanged, and the new version starts as a draft.
+- **Dependency:** a reopened working-time account sets `review_required` on the payroll (also on finalized records) and blocks approval/finalization until it is recalculated or a new version is created.
+- **Release to the employee:** only finalized records, explicit action.
+
+### 23.6 Access
+- **Database:** `payroll.view` / `payroll.manage` (admins need MFA via `has_permission`). Commission approval: `commission.manage` (owner). Approval rules: super admin.
+- **API:** additionally permission + MFA checks.
+- **Staff:** `my_payroll_summaries()` returns only **own, finalized, released** records with approved items marked visible; no internal notes, no drafts, no colleagues. Payroll tables return nothing (E2E-verified).
+- **Audit and logging:** amounts and notes are redacted in `audit.log`; every export is written to `audit.access_log`.
+
+### 23.7 Exports (on demand, never stored)
+- **Types:** monthly report, individual summary, working-time breakdown, items report, accountant handover.
+- **Formats:** CSV (UTF-8 BOM, `;`), XLSX (exceljs), PDF (pdf-lib, standard fonts).
+- **Formula injection:** text cells starting with `= + - @ TAB CR` get a leading apostrophe; numbers stay numbers; XLSX never contains formula cells (E2E: CSV and XLSX checked with an injected `=HYPERLINK`).
+- **Accountant handover:** CSV/XLSX with the **configurable column mapping** (`payroll_settings.csv_mapping`); contained finalized records are marked `exportiert`. **Not an official DATEV format**: compatibility only after the accountant has verified the exact import layout. No DATEV API, no costs.
+- **PDFs:** every PDF says "ABRECHNUNGSVORBEREITUNG – KEINE LOHNABRECHNUNG".
+
+### 23.8 Legal assumptions (to be confirmed by tax advisor / labour lawyer) ⚖
+| Topic | Assumption in the system |
+| --- | --- |
+| Minimum wage (MiLoG § 1) | rates seeded from the published adjustment ordinances, effective dates; exceptions (§ 22: apprentices, minors without vocational training, certain internships) are **not** applied automatically, only flagged |
+| Paid leave (BUrlG § 11) | holiday pay = credited planned hours × hourly rate (Entgeltausfallprinzip simplified; the 13-week reference average of § 11 for variable pay is NOT computed) |
+| Sickness (EFZG §§ 3, 4) | credited planned hours paid (hourly); 6-week limit, 4-week waiting period for new employees and sick-pay hand-over to the health insurer are **not** automated → review |
+| Public holidays (EFZG § 2) | credited planned hours (Step 8 rule) |
+| Overtime | paid only with an agreed rate (contract/collective agreement); otherwise stays in the time account |
+| Pro-rata | calendar-day method for partial months (alternative: working-day method per contract) |
+| Deductions | only with documented legal/contractual basis; garnishment limits (§§ 850 ff. ZPO), set-off limits (§ 394 BGB) and damages rules must be checked by the payroll office |
+| Mini-/midi-jobs, apprentices, students | no special logic (thresholds, social-security rules) — payroll office |
+| Retention | payroll preparation documents: § 41 EStG (Lohnkonto) until the end of the 6th year, § 147 AO / § 257 HGB 6/10 years — report-only (Step 12) |
+
+### 23.9 Free-tier considerations
+- **Costs:** no new service and no paid API. Exports are generated in the existing Vercel functions (paid plan, within its limits).
+- **Database size:** payroll tables grow ≈ a few KB per employee and month. Even 10 employees × 10 years ≈ < 5 MB of the 500 MB Supabase Free database.
+- **No file storage:** exports are not stored (0 bytes of Storage, egress only on download).
+- **Bundle:** exceljs/pdf-lib run only in server routes (no client bundle impact).
+
+### 23.10 Execution record
+| # | Action | Result |
+| --- | --- | --- |
+| 1 | No real data | 0 users, employees, customers, applications, attendance, payroll |
+| 2 | Dry run + rollback rehearsal | OK on the first attempt |
+| 3 | Trial: migration + all suites 0001–0009 before the push | 709/709 (one fixture fix in 0009: employee F needed a schedule; cumulative lists scoped; 0009 holds the complete RPC allow-list) |
+| 4 | `db push` 200000; suites on the applied DB | **709/709** |
+| 5 | E2E (test clock) | **281/281** on the first run (34 new Step-9 checks: concurrent preparation, four-eyes, owner-only rules, single-admin mode, finalization, formula injection in CSV/XLSX, PDF, staff release/isolation, accountant handover, export logging, dependency flag). Clean-up verified: 0 users, employees, payroll, compensation, attendance; approval rules restored |
+| 6 | lint, typecheck, normal build | green; no test-clock code in the build |
+
+### 23.11 Open / limitations
+| # | Item |
+| --- | --- |
+| P1 | Legal assumptions §23.8 (BUrlG reference period, EFZG 6 weeks/waiting period, minimum-wage exceptions, garnishment) — professional review |
+| P2 | DATEV/accountant import layout to be verified with the accountant (mapping is configurable) |
+| P3 | Commissions: preview only (catalogue prices, no POS revenue); a real basis needs a POS/payment integration (not free → decision) |
+| P4 | Staff see the current version only; after a new version they see it once it is finalized and released again |
+| P5 | `uuid@8` audit finding via exceljs (not reachable) — re-check when upgrading exceljs |
+
+### 23.12 Proposed Step 10 — Internal messaging & notifications (free)
+- In-app notification centre on the prepared `notification_events` (appointments, applications, attendance corrections, payroll release), read/unread per user, RLS per recipient; Supabase Realtime (free tier: 200 concurrent connections, 2 M messages/month) for live updates, with polling fallback.
+- Internal messages / announcements (admin → all or to selected employees), read receipts, no attachments in v1 (Storage budget), retention report.
+- E-mail delivery prepared through an outbox table; **sending only after SMTP approval** (Resend free plan: 3,000/month, 100/day, commercial use allowed) — until then in-app only.
+- Optional browser push (Web Push, VAPID, free) as opt-in; quiet hours; no customer messaging without consent.

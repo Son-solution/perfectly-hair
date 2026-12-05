@@ -81,7 +81,7 @@ reset role;
 select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
             where n.nspname in ('public', 'private', 'audit') and c.relkind = 'r' and not c.relrowsecurity), 0::bigint, 'S1 RLS on every table');
 select set_eq($$select p.proname::text collate "default" from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-                where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')$$,
+                where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute') and p.proname not in ('prepare_payroll', 'prepare_payroll_month', 'set_payroll_overtime', 'submit_payroll', 'approve_payroll', 'return_payroll_to_draft', 'finalize_payroll', 'mark_payroll_exported', 'release_payroll', 'reopen_payroll', 'add_payroll_item', 'approve_payroll_item', 'void_payroll_item', 'approve_commission_agreement', 'commission_preview', 'my_payroll_summaries', 'log_payroll_export')$$,
   $$values ('admin_audit_feed'), ('admin_revoke_sessions'), ('audit_account_event'), ('my_access'), ('leave_balance'), ('request_leave'),
            ('record_absence'), ('cancel_leave'), ('decide_leave'), ('set_work_schedule'), ('employee_schedule'), ('employee_accounts'),
            ('appointment_conflicts'), ('search_customers'), ('customer_duplicates'), ('merge_customers'), ('anonymize_customer'),
