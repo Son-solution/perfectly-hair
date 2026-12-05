@@ -1,3 +1,4 @@
+import { revalidateTag } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import type { PostgrestError } from "@supabase/supabase-js";
@@ -9,6 +10,7 @@ import { loadAuthContext } from "@/features/auth/session";
 import type { Permission } from "@/features/dashboard/permissions";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createRouteClient } from "@/lib/supabase/route";
+import { dbError as sharedDbError } from "@/features/admin/action-route";
 
 /**
  * Employee, schedule and leave actions (JSON POST). Same model as /api/konten:
@@ -19,7 +21,7 @@ import { createRouteClient } from "@/lib/supabase/route";
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const time = z.string().regex(/^\d{2}:\d{2}$/);
-const optText = (max: number) => z.string().trim().max(max).optional().transform((v) => (v ? v : null));
+const optText = (max: number) => z.string().trim().max(max).nullish().transform((v) => (v ? v : null));
 const dayPart = z.enum(["ganztags", "vormittags", "nachmittags"]);
 
 const employeeFields = z.object({
@@ -40,7 +42,12 @@ const toRow = (f: z.infer<typeof employeeFields>) => ({
   contract_hours_week: f.contractHoursWeek ?? null, vacation_days_year: f.vacationDaysYear ?? null, audiences: f.audiences ?? [],
 });
 
-const shift = z.object({ weekday: z.number().int().min(1).max(7), starts: time, ends: time, breakMinutes: z.number().int().min(0).max(180) });
+const plannedBreak = z.object({ starts: time, ends: time }).refine((b) => b.ends > b.starts, "Pausenende muss nach dem Beginn liegen.");
+const shift = z.object({
+  weekday: z.number().int().min(1).max(7), starts: time, ends: time, breakMinutes: z.number().int().min(0).max(180),
+  breaks: z.array(plannedBreak).max(6).optional(), locationId: uuid.nullable().optional(),
+});
+const resolution = z.literal("termine_beibehalten").optional();
 
 const SCHEMAS = {
   "mitarbeiter-anlegen": employeeFields,
@@ -49,9 +56,9 @@ const SCHEMAS = {
   "beenden": z.object({ id: uuid, endDate: date, reason: z.string().trim().min(3).max(300) }),
   "archivieren": z.object({ id: uuid }),
   "leistungen": z.object({ id: uuid, serviceIds: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]*$/)).max(100) }),
-  "dienstplan": z.object({ id: uuid, validFrom: date, shifts: z.array(shift).max(50), note: optText(300) }),
-  "ausnahme": z.object({ id: uuid, date, isDayOff: z.boolean(), note: optText(300), shifts: z.array(shift.omit({ weekday: true })).max(6).optional() }),
-  "ausnahme-loeschen": z.object({ exceptionId: uuid }),
+  "dienstplan": z.object({ id: uuid, validFrom: date, shifts: z.array(shift).max(50), note: optText(300), resolution }),
+  "ausnahme": z.object({ id: uuid, date, isDayOff: z.boolean(), note: optText(300), shifts: z.array(shift.omit({ weekday: true })).max(6).optional(), resolution }),
+  "ausnahme-loeschen": z.object({ exceptionId: uuid, resolution }),
   "anspruch": z.object({ id: uuid, year: z.number().int().min(2020).max(2100), baseDays: z.number().min(0).max(60), carriedOverDays: z.number().min(0).max(60), carryoverExpiresOn: z.union([z.literal(""), date]).optional().transform((v) => v || null), note: optText(300) }),
   "korrektur": z.object({ id: uuid, year: z.number().int().min(2020).max(2100), days: z.number().min(-60).max(60).refine((v) => v !== 0), reason: z.string().trim().min(5).max(300) }),
   "notiz": z.object({ id: uuid, text: z.string().trim().min(2).max(2000) }),
@@ -59,6 +66,18 @@ const SCHEMAS = {
   "entscheiden": z.object({ requestId: uuid, approve: z.boolean(), note: optText(500) }),
   "stornieren": z.object({ requestId: uuid, reason: optText(300) }),
   "beantragen": z.object({ type: z.string(), from: date, to: date, dayPart, note: optText(500) }),
+  "dokument-teilen": z.object({ documentId: uuid, shared: z.boolean() }),
+  "dokument-archivieren": z.object({ documentId: uuid, archived: z.boolean() }),
+  "dokument-aufbewahrung": z.object({ documentId: uuid, retainUntil: z.union([z.literal(""), date]).transform((v) => v || null) }),
+  "dokument-loeschen": z.object({ documentId: uuid, reason: z.string().trim().min(5).max(300) }),
+  "dokument-protokoll": z.object({ id: uuid }),
+  "profil-speichern": z.object({
+    id: uuid, slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,60}$/, "Profil-Adresse: Kleinbuchstaben, Ziffern, Bindestriche."),
+    displayName: z.string().trim().min(2).max(60), roleLabel: optText(80), bio: optText(1200), specializations: z.array(z.string().trim().min(2).max(40)).max(8),
+    photoMediaId: z.string().regex(/^[a-z0-9][a-z0-9-]*$/).nullable(), sortOrder: z.number().int().min(0).max(1000), isVisible: z.boolean(), isBookable: z.boolean(),
+    consentAt: z.union([z.literal(""), date]).transform((v) => v || null), consentNote: optText(300),
+  }),
+  "standorte": z.object({ id: uuid, locationIds: z.array(uuid).min(1).max(50) }),
 } as const;
 type Action = keyof typeof SCHEMAS;
 
@@ -68,7 +87,9 @@ const PERMISSION: Record<Action, Permission[]> = {
   dienstplan: ["employees.manage"], ausnahme: ["employees.manage"], "ausnahme-loeschen": ["employees.manage"],
   anspruch: ["leave.manage"], korrektur: ["leave.manage"], notiz: ["employees.manage"],
   "abwesenheit-erfassen": ["leave.manage"], entscheiden: ["leave.manage"],
-  stornieren: [], beantragen: ["leave.request_own"], // stornieren: own pending or leave.manage — checked in the database
+  stornieren: [], beantragen: ["leave.request_own"],
+  "dokument-teilen": ["employees.manage"], "dokument-archivieren": ["employees.manage"], "dokument-aufbewahrung": ["employees.manage"],
+  "dokument-loeschen": ["employees.manage"], "dokument-protokoll": ["employees.manage"], "profil-speichern": ["employees.manage"], standorte: ["employees.manage"], // stornieren: own pending or leave.manage — checked in the database
 };
 
 const CONSTRAINT_MESSAGES: Record<string, string> = {
@@ -84,10 +105,14 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
   leave_dates: "Das Enddatum liegt vor dem Beginn.",
   schedule_exceptions_employee_id_date_key: "Für diesen Tag gibt es bereits eine Ausnahme.",
   employee_services_pkey: "Diese Leistung ist bereits zugewiesen.",
+  public_profile_consent: "Ohne dokumentierte Einwilligung kann das Profil nicht veröffentlicht werden.",
+  employee_public_profiles_slug_key: "Diese Profil-Adresse ist bereits vergeben.",
+  public_profile_consent_not_future: "Das Datum der Einwilligung liegt in der Zukunft.",
 };
 
 function dbError(e: PostgrestError | null) {
   if (!e) return null;
+  if (e.message.startsWith("KONFLIKT")) return sharedDbError(e);
   if (e.code === "42501") return json(403, { ok: false, message: "Für diese Aktion fehlt die Berechtigung." });
   const constraint = Object.keys(CONSTRAINT_MESSAGES).find((k) => e.message.includes(k));
   if (constraint) return json(400, { ok: false, message: CONSTRAINT_MESSAGES[constraint] });
@@ -173,27 +198,24 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return done();
     }
     case "dienstplan": {
-      const shifts = (b.shifts as z.infer<typeof shift>[]).map((s) => ({ weekday: s.weekday, starts: s.starts, ends: s.ends, break_minutes: s.breakMinutes }));
-      const { error } = await supabase.rpc("set_work_schedule", { p_employee: b.id, p_valid_from: b.validFrom, p_shifts: shifts, p_note: b.note });
+      const shifts = (b.shifts as z.infer<typeof shift>[]).map((s) => ({
+        weekday: s.weekday, starts: s.starts, ends: s.ends, break_minutes: s.breakMinutes, location_id: s.locationId ?? null, breaks: s.breaks ?? [],
+      }));
+      const { error } = await supabase.rpc("set_work_schedule", { p_employee: b.id, p_valid_from: b.validFrom, p_shifts: shifts, p_note: b.note, p_resolution: b.resolution ?? null });
       return error ? fail(error) : done();
     }
     case "ausnahme": {
-      const { data, error } = await supabase.from("schedule_exceptions")
-        .insert({ employee_id: b.id, date: b.date, is_day_off: b.isDayOff, note: b.note }).select("id").single();
-      if (error) return fail(error);
-      const shifts = (b.shifts as { starts: string; ends: string; breakMinutes: number }[] | undefined) ?? [];
-      if (!b.isDayOff && shifts.length) {
-        const { error: e2 } = await supabase.from("schedule_exception_shifts")
-          .insert(shifts.map((s) => ({ exception_id: data.id, starts: s.starts, ends: s.ends, break_minutes: s.breakMinutes })));
-        if (e2) {
-          await supabase.from("schedule_exceptions").delete().eq("id", data.id);
-          return fail(e2);
-        }
-      }
-      return done();
+      // one transaction in the database: exception + shifts + planned breaks + conflict check
+      const shifts = ((b.shifts as z.infer<typeof shift>[] | undefined) ?? []).map((x) => ({
+        starts: x.starts, ends: x.ends, break_minutes: x.breakMinutes, location_id: x.locationId ?? null, breaks: x.breaks ?? [],
+      }));
+      const { error } = await supabase.rpc("set_schedule_exception", {
+        p_employee: b.id, p_date: b.date, p_is_day_off: b.isDayOff, p_shifts: b.isDayOff ? [] : shifts, p_note: b.note ?? null, p_resolution: b.resolution ?? null,
+      });
+      return error ? fail(error) : done();
     }
     case "ausnahme-loeschen": {
-      const { error } = await supabase.from("schedule_exceptions").delete().eq("id", b.exceptionId);
+      const { error } = await supabase.rpc("delete_schedule_exception", { p_id: b.exceptionId, p_resolution: b.resolution ?? null });
       return error ? fail(error) : done();
     }
     case "anspruch": {
@@ -229,6 +251,57 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     case "stornieren": {
       const { error } = await supabase.rpc("cancel_leave", { p_id: b.requestId, p_reason: b.reason });
       return error ? fail(error) : done();
+    }
+    case "dokument-teilen": {
+      const { data, error } = await supabase.from("employee_documents").update({ shared_with_employee: b.shared }).eq("id", b.documentId).select("id");
+      return error ? fail(error) : data?.length ? done() : fail({ code: "42501", message: "" } as PostgrestError);
+    }
+    case "dokument-archivieren": {
+      const { data, error } = await supabase.from("employee_documents").update({ archived_at: b.archived ? new Date().toISOString() : null }).eq("id", b.documentId).select("id");
+      return error ? fail(error) : data?.length ? done() : fail({ code: "42501", message: "" } as PostgrestError);
+    }
+    case "dokument-aufbewahrung": {
+      const { data, error } = await supabase.from("employee_documents").update({ retain_until: b.retainUntil }).eq("id", b.documentId).select("id");
+      return error ? fail(error) : data?.length ? done() : fail({ code: "42501", message: "" } as PostgrestError);
+    }
+    case "dokument-loeschen": {
+      // the database checks archive + retention, logs the deletion and returns the file path
+      const { data: path, error } = await supabase.rpc("delete_employee_document", { p_id: b.documentId, p_reason: b.reason });
+      if (error) return fail(error);
+      const rm = await supabase.storage.from("hr-documents").remove([path as string]);
+      return done(rm.error ? { warning: "Der Eintrag wurde gelöscht, die Datei konnte nicht entfernt werden – bitte erneut versuchen oder die Verwaltung informieren." } : {});
+    }
+    case "dokument-protokoll": {
+      const { data, error } = await supabase.rpc("document_access_log", { p_employee: b.id });
+      return error ? fail(error) : done({ rows: data ?? [] });
+    }
+    case "profil-speichern": {
+      // never published automatically: visible only with recorded consent (database constraint)
+      const row = {
+        slug: b.slug, display_name: b.displayName, role_label: b.roleLabel ?? null, bio: b.bio ?? null, specializations: b.specializations,
+        photo_media_id: b.photoMediaId, sort_order: b.sortOrder, is_visible: b.isVisible, is_bookable: b.isBookable,
+        consent_at: b.consentAt ? `${b.consentAt}T12:00:00Z` : null, consent_note: b.consentNote ?? null,
+      };
+      const { data: cur } = await supabase.from("employee_public_profiles").select("employee_id").eq("employee_id", b.id).maybeSingle();
+      const { error } = cur
+        ? await supabase.from("employee_public_profiles").update(row).eq("employee_id", b.id)
+        : await supabase.from("employee_public_profiles").insert({ employee_id: b.id, ...row });
+      if (error) return fail(error);
+      revalidateTag("content", { expire: 0 });
+      return done();
+    }
+    case "standorte": {
+      const { data: emp } = await supabase.from("employees").select("home_location_id").eq("id", b.id).maybeSingle();
+      if (!emp) return fail({ code: "42501", message: "" } as PostgrestError);
+      const want = new Set<string>([...(b.locationIds as string[]), emp.home_location_id as string]);
+      const { data: cur, error: e0 } = await supabase.from("employee_locations").select("location_id").eq("employee_id", b.id);
+      if (e0) return fail(e0);
+      const have = new Set(((cur ?? []) as { location_id: string }[]).map((x) => x.location_id));
+      const del = [...have].filter((x) => !want.has(x));
+      if (del.length) { const d = await supabase.from("employee_locations").delete().eq("employee_id", b.id).in("location_id", del); if (d.error) return fail(d.error); }
+      const add = [...want].filter((x) => !have.has(x)).map((location_id) => ({ employee_id: b.id, location_id }));
+      if (add.length) { const i = await supabase.from("employee_locations").insert(add); if (i.error) return fail(i.error); }
+      return done();
     }
     case "beantragen": {
       const { data, error } = await supabase.rpc("request_leave", { p_type: b.type, p_from: b.from, p_to: b.to, p_part: b.dayPart, p_note: b.note });

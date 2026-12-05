@@ -37,7 +37,7 @@ async function LiveSchedule() {
                     <span className="flex flex-wrap justify-end gap-2">
                       {d.absence ? <Badge tone="dashed">{d.absence}{d.absenceStatus === "beantragt" ? ` (${LEAVE_STATUS_LABEL.beantragt})` : ""}</Badge>
                         : d.salonClosed ? <Badge tone="muted">Salon geschlossen</Badge>
-                        : d.shifts.length ? d.shifts.map((s, i) => <Badge key={i} tone="solid">{hhmm(s.starts)} – {hhmm(s.ends)}{s.breakMinutes ? ` · Pause ${s.breakMinutes} Min.` : ""}</Badge>)
+                        : d.shifts.length ? <>{d.shifts.map((s, i) => <Badge key={i} tone="solid">{hhmm(s.starts)} – {hhmm(s.ends)}{!d.breaks.length && s.breakMinutes ? ` · Pause ${s.breakMinutes} Min.` : ""}</Badge>)}{d.breaks.map((b, i) => <Badge key={`b${i}`} tone="outline">{`Pause ${b.starts} – ${b.ends}`}</Badge>)}</>
                         : <Badge tone="muted">Frei</Badge>}
                     </span>
                   </li>

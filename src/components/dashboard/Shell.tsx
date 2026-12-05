@@ -77,6 +77,7 @@ const STAFF_NAV: NavItem[] = [
   { href: "/staff/schedule", label: "Dienstplan", icon: "schedule" },
   { href: "/staff/leave", label: "Urlaub", icon: "leave" },
   { href: "/staff/compensation", label: "Vergütung", icon: "wallet" },
+  { href: "/staff/dokumente", label: "Dokumente", icon: "inbox" },
   { href: "/staff/nachrichten", label: "Nachrichten", icon: "bell" },
   { href: "/staff/ankuendigungen", label: "Ankündigungen", icon: "inbox" },
 ];

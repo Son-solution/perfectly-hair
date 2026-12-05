@@ -1,4 +1,8 @@
-import { Badge, Card, PageHeader, Table, Td, Th, btn } from "@/components/dashboard/ui";
+import { WebsiteCms } from "@/components/dashboard/website/WebsiteCms";
+import { Badge, Card, EmptyState, PageHeader, Table, Td, Th, btn } from "@/components/dashboard/ui";
+import { getCmsBundle } from "@/features/admin/cms";
+import { authEnabled } from "@/features/auth/config";
+import { getAuthContext } from "@/features/auth/session";
 import { getBusiness, getCategories, getEmployees, getGallery, listAllPages, listAllServices, listMedia } from "@/content/repository";
 import { summarizeHours } from "@/lib/hours";
 import { AUDIENCES, priceLabel } from "@/lib/pricing";
@@ -13,7 +17,23 @@ const PAGE_LABEL: Record<string, string> = {
  * Website management shell. Reads the REAL content layer (src/content) — no duplicate CMS.
  * Editing (Server Actions → Supabase → revalidateTag) arrives in Phase 5B.
  */
-export default async function AdminWebsitePage() {
+type SP = Promise<Record<string, string | string[] | undefined>>;
+const LIVE_HEADER = { eyebrow: "Verwaltung", title: "Website", description: "Texte, Bilder, Galerie und Suchmaschinen-Angaben der öffentlichen Website: als Entwurf bearbeiten, in der Vorschau prüfen, veröffentlichen – jede Version bleibt erhalten." };
+
+/** Connected CMS (Supabase Auth): drafts, preview, versions, media library. */
+async function LiveWebsite({ searchParams }: { searchParams: SP }) {
+  const ctx = await getAuthContext();
+  const perms = (ctx.enabled ? ctx.access?.permissions : null) ?? [];
+  if (!perms.includes("website.manage")) return (<><PageHeader {...LIVE_HEADER} /><Card><EmptyState title="Kein Zugriff" text="Website-Inhalte verwaltet die Salonleitung (Berechtigung „Website-Inhalte verwalten“)." /></Card></>);
+  const sp = await searchParams;
+  const raw = typeof sp.bereich === "string" ? sp.bereich : "seiten";
+  const tab = ["seiten", "einstellungen", "galerie", "medien"].includes(raw) ? raw : "seiten";
+  const data = await getCmsBundle();
+  return (<><PageHeader {...LIVE_HEADER} /><WebsiteCms data={data} tab={tab} /></>);
+}
+
+export default async function AdminWebsitePage({ searchParams }: { searchParams: SP }) {
+  if (authEnabled()) return <LiveWebsite searchParams={searchParams} />;
   const [pages, services, business, categories, employees, inspiration, media] = await Promise.all([
     listAllPages(), listAllServices(), getBusiness(), getCategories(), getEmployees(), getGallery("inspiration"), listMedia(),
   ]);

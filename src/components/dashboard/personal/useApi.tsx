@@ -18,12 +18,14 @@ export function useApi() {
     return () => window.clearTimeout(t);
   }, [msg]);
 
-  async function run(path: string, body: unknown, success: string, key = path): Promise<Record<string, unknown> | null> {
+  /** onFail: receives the error body; return true to handle it yourself (no toast). */
+  async function run(path: string, body: unknown, success: string, key = path, onFail?: (data: Record<string, unknown>) => boolean): Promise<Record<string, unknown> | null> {
     setBusy(key);
     try {
       const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (!res.ok || !data.ok) {
+        if (onFail?.(data)) return null;
         setMsg({ text: (data.message as string) ?? "Die Aktion ist fehlgeschlagen.", error: true });
         return null;
       }

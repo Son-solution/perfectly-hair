@@ -4,7 +4,7 @@ import { getSupabasePublicEnv } from "@/lib/env";
 import { authCookieOptions } from "./cookies";
 
 /** Paths whose requests carry an auth session (refresh + redirects). Public pages are untouched. */
-const AUTH_PREFIXES = ["/admin", "/staff", "/anmelden", "/auth", "/abmelden", "/api/konten", "/api/personal", "/api/termine", "/api/bewerbungen", "/api/zeiterfassung", "/api/lohn", "/api/kommunikation"];
+const AUTH_PREFIXES = ["/admin", "/staff", "/anmelden", "/auth", "/abmelden", "/api/konten", "/api/personal", "/api/termine", "/api/bewerbungen", "/api/zeiterfassung", "/api/lohn", "/api/kommunikation", "/api/verwaltung", "/api/katalog", "/api/berichte", "/api/website", "/vorschau"];
 /** Paths that require a signed-in user. */
 const PROTECTED_PREFIXES = ["/admin", "/staff"];
 

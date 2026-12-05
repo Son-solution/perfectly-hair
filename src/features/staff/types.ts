@@ -42,9 +42,10 @@ export type StaffEmployee = {
   account: Account | null;
 };
 
-export type Shift = { weekday: number; starts: string; ends: string; breakMinutes: number };
+export type PlannedBreak = { starts: string; ends: string };
+export type Shift = { weekday: number; starts: string; ends: string; breakMinutes: number; breaks?: PlannedBreak[]; locationId?: string | null };
 export type ScheduleVersion = { id: string; validFrom: string; validTo: string | null; note: string | null; shifts: Shift[] };
-export type ScheduleException = { id: string; date: string; isDayOff: boolean; note: string | null };
+export type ScheduleException = { id: string; date: string; isDayOff: boolean; note: string | null; shifts: { starts: string; ends: string; breaks: PlannedBreak[] }[] };
 
 export type Balance = {
   year: number;
@@ -79,6 +80,8 @@ export type NoteEntry = { id: string; at: string; text: string };
 export type PlannedDay = {
   day: string;
   shifts: { starts: string; ends: string; breakMinutes: number }[];
+  /** exact planned breaks (plan only; actual breaks are stamped) */
+  breaks: { starts: string; ends: string }[];
   salonClosed: boolean;
   absence: string | null;
   absenceStatus: LeaveStatus | null;

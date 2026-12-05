@@ -9,6 +9,7 @@ import {
   DEMO, getEmployee, getServiceCatalogue, listAppointments, listAttendance, listEmployees, listLeave,
   listPayrollAdjustments, listPayrollProfiles,
 } from "@/features/dashboard/repository";
+import { getEmployeeExtras } from "@/features/staff/extras";
 import { getOptions, getStaffEmployee } from "@/features/staff/repository";
 import { salonToday } from "@/features/staff/time";
 
@@ -23,12 +24,13 @@ async function LiveRecord({ id }: { id: string }) {
   const perms = ctx.enabled && ctx.access ? ctx.access.permissions : [];
   const today = salonToday();
   const year = Number(today.slice(0, 4));
-  const [record, options] = await Promise.all([getStaffEmployee(id, year), getOptions()]);
+  const manage = perms.includes("employees.manage");
+  const [record, options, extras] = await Promise.all([getStaffEmployee(id, year), getOptions(), manage ? getEmployeeExtras(id) : Promise.resolve(null)]);
   if (!record) notFound();
   return (
     <>
       <Link href="/admin/employees" className="mb-4 inline-flex text-xs text-dash-muted hover:text-dash-text">← Alle Mitarbeiter</Link>
-      <EmployeeRecord {...record} options={options} year={year} today={today}
+      <EmployeeRecord {...record} options={options} year={year} today={today} extras={extras}
         can={{ manage: perms.includes("employees.manage"), leave: perms.includes("leave.manage"), roles: perms.includes("roles.manage") }} />
     </>
   );

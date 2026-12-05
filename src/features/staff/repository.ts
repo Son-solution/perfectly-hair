@@ -121,8 +121,8 @@ export async function getStaffEmployee(id: string, year: number) {
   const [accounts, services, schedules, exceptions, history, notes, entitlement, balance, requests, absence] = await Promise.all([
     accountsByEmployee(supabase),
     supabase.from("employee_services").select("service_id").eq("employee_id", id),
-    supabase.from("work_schedules").select("id, valid_from, valid_to, note, work_schedule_shifts(weekday, starts, ends, break_minutes)").eq("employee_id", id).order("valid_from", { ascending: false }),
-    supabase.from("schedule_exceptions").select("id, date, is_day_off, note").eq("employee_id", id).gte("date", `${year - 1}-12-01`).order("date"),
+    supabase.from("work_schedules").select("id, valid_from, valid_to, note, work_schedule_shifts(weekday, starts, ends, break_minutes, location_id, work_schedule_breaks(starts, ends))").eq("employee_id", id).order("valid_from", { ascending: false }),
+    supabase.from("schedule_exceptions").select("id, date, is_day_off, note, schedule_exception_shifts(starts, ends, schedule_exception_breaks(starts, ends))").eq("employee_id", id).gte("date", `${year - 1}-12-01`).order("date"),
     supabase.from("employment_history").select("changed_at, changes, reason").eq("employee_id", id).order("changed_at", { ascending: false }).limit(50),
     supabase.from("employee_notes").select("id, created_at, text").eq("employee_id", id).order("created_at", { ascending: false }),
     supabase.from("leave_entitlements").select("base_days, carried_over_days, carryover_expires_on, note").eq("employee_id", id).eq("year", year).maybeSingle(),
@@ -137,10 +137,19 @@ export async function getStaffEmployee(id: string, year: number) {
     schedules: ((schedules.data ?? []) as Row[]).map((s): ScheduleVersion => ({
       id: s.id as string, validFrom: s.valid_from as string, validTo: str(s.valid_to), note: str(s.note),
       shifts: ((s.work_schedule_shifts ?? []) as Row[])
-        .map((x) => ({ weekday: Number(x.weekday), starts: x.starts as string, ends: x.ends as string, breakMinutes: Number(x.break_minutes) }))
+        .map((x) => ({
+          weekday: Number(x.weekday), starts: x.starts as string, ends: x.ends as string, breakMinutes: Number(x.break_minutes), locationId: str(x.location_id),
+          breaks: ((x.work_schedule_breaks ?? []) as Row[]).map((b) => ({ starts: (b.starts as string).slice(0, 5), ends: (b.ends as string).slice(0, 5) })).sort((a, b) => a.starts.localeCompare(b.starts)),
+        }))
         .sort((a, b) => a.weekday - b.weekday || a.starts.localeCompare(b.starts)),
     })),
-    exceptions: ((exceptions.data ?? []) as Row[]).map((x): ScheduleException => ({ id: x.id as string, date: x.date as string, isDayOff: x.is_day_off as boolean, note: str(x.note) })),
+    exceptions: ((exceptions.data ?? []) as Row[]).map((x): ScheduleException => ({
+      id: x.id as string, date: x.date as string, isDayOff: x.is_day_off as boolean, note: str(x.note),
+      shifts: ((x.schedule_exception_shifts ?? []) as Row[]).map((s) => ({
+        starts: (s.starts as string).slice(0, 5), ends: (s.ends as string).slice(0, 5),
+        breaks: ((s.schedule_exception_breaks ?? []) as Row[]).map((b) => ({ starts: (b.starts as string).slice(0, 5), ends: (b.ends as string).slice(0, 5) })),
+      })).sort((a, b) => a.starts.localeCompare(b.starts)),
+    })),
     history: ((history.data ?? []) as Row[]).map((h): HistoryEntry => ({ at: h.changed_at as string, changes: h.changes as HistoryEntry["changes"], reason: str(h.reason) })),
     notes: ((notes.data ?? []) as Row[]).map((n): NoteEntry => ({ id: n.id as string, at: n.created_at as string, text: n.text as string })),
     entitlement: entitlement.data
@@ -172,12 +181,16 @@ export async function listLeaveOverview(year: number) {
 /** Planned days of one employee (own, or employees.view). */
 export async function getPlannedDays(employeeId: string, from: string, to: string): Promise<PlannedDay[]> {
   const supabase = await createSupabaseServerClient();
-  const { data, error } = await supabase.rpc("employee_schedule", { p_employee: employeeId, p_from: from, p_to: to });
+  const [{ data, error }, brk] = await Promise.all([
+    supabase.rpc("employee_schedule", { p_employee: employeeId, p_from: from, p_to: to }),
+    supabase.rpc("employee_planned_breaks", { p_employee: employeeId, p_from: from, p_to: to }),
+  ]);
   if (error) return [];
+  const breaks = ((brk.data ?? []) as Row[]);
   const byDay = new Map<string, PlannedDay>();
   for (const r of (data ?? []) as Row[]) {
     const day = r.day as string;
-    const entry = byDay.get(day) ?? { day, shifts: [], salonClosed: r.salon_closed === true, absence: str(r.absence), absenceStatus: (r.absence_status as PlannedDay["absenceStatus"]) ?? null };
+    const entry = byDay.get(day) ?? { day, shifts: [], breaks: breaks.filter((b) => b.day === day).map((b) => ({ starts: (b.starts as string).slice(0, 5), ends: (b.ends as string).slice(0, 5) })), salonClosed: r.salon_closed === true, absence: str(r.absence), absenceStatus: (r.absence_status as PlannedDay["absenceStatus"]) ?? null };
     if (r.starts) entry.shifts.push({ starts: r.starts as string, ends: r.ends as string, breakMinutes: Number(r.break_minutes ?? 0) });
     byDay.set(day, entry);
   }

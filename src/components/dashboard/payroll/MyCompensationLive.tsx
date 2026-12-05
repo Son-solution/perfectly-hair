@@ -1,11 +1,12 @@
 import { Card, EmptyState, Stat, btn } from "@/components/dashboard/ui";
 import { ITEM_DE, eur, hours, monthLabel, type MySummary } from "@/features/payroll/types";
+import type { MyHistoryRow } from "@/features/payroll/repository";
 
 /**
  * Staff: own compensation summaries that were finalized AND explicitly released. No drafts,
  * no internal notes, no other employees. Clearly not a payslip.
  */
-export function MyCompensationLive({ summaries, employeeId }: { summaries: MySummary[]; employeeId: string }) {
+export function MyCompensationLive({ summaries, employeeId, history = [] }: { summaries: MySummary[]; employeeId: string; history?: MyHistoryRow[] }) {
   return (
     <>
       <p role="note" className="mb-4 rounded-md border border-dashed border-dash-muted p-3 text-xs">
@@ -36,6 +37,18 @@ export function MyCompensationLive({ summaries, employeeId }: { summaries: MySum
             </Card>
           ))}
         </div>
+      )}
+      {history.length > 0 && (
+        <Card className="mt-6" title="Verlauf aller freigegebenen Fassungen" description="Wurde ein Monat nach der Freigabe korrigiert, bleibt die frühere Fassung hier sichtbar und ist als „ersetzt“ gekennzeichnet.">
+          <ul className="divide-y divide-dash-border text-sm">
+            {history.map((h) => (
+              <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span>{monthLabel(h.month)} · Fassung {h.version}{h.superseded ? <span className="ml-2 rounded-full bg-dash-subtle px-2 py-0.5 text-xs text-dash-muted line-through">ersetzt{h.supersededAt ? ` am ${new Date(h.supersededAt).toLocaleDateString("de-DE")}` : ""}</span> : <span className="ml-2 rounded-full border border-dash-strong px-2 py-0.5 text-xs">aktuell</span>}</span>
+                <span className="tabular-nums text-dash-muted">{hours(h.payableSec)} · {eur(h.preliminaryGrossCents)}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
     </>
   );

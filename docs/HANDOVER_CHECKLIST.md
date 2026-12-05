@@ -1,14 +1,14 @@
 # Handover checklist — open items before delivery
 
 Living list of everything that must be done before the project is handed to the salon.
-Update it whenever an item is completed or a new gap appears. Last update: 2026-12-05 (after Phase 5B Step 10).
+Update it whenever an item is completed or a new gap appears. Last update: 2026-12-05 (after Phase 5B Step 11). Everything below that the owner decides can now be entered in the dashboard (Einstellungen, Leistungen & Preise, Website, Mitarbeiter) — nothing is pre-filled with invented values.
 
 ## A. Needed from the owner
 - [ ] Impressum data: owner name, e-mail, USt-IdNr. or Kleinunternehmer status, Handwerkskammer, Betriebsnummer
 - [ ] Salon e-mail address (public contact + notification recipient `siteSettings.notificationEmail`)
 - [x] Real prices per audience — from the official price list (Dec 2026), Damen by hair length (Kurz / Mittel / Lang). Open: confirm Kinder split (Jungen ab 20 € / Mädchen bis 13 J. ab 28 €)
 - [x] Which services are offered for which audience — taken from the price list
-- [ ] Duration of every service per audience (needed for appointments and online booking)
+- [ ] Duration of every service per audience (needed for appointments and online booking) — enter in Leistungen & Preise
 - [ ] Approval of all German texts
 - [ ] Cancellation policy; booking approval mode (auto / manual / hybrid)
 - [ ] May employees accept/decline their own requests (database default: yes) and cancel their own appointments (default: no)? `booking_settings.staff_may_decide_own / staff_may_cancel_own`
@@ -30,12 +30,15 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 - [ ] Is the salon closed on public holidays (Hessen)? Database: `locations.closed_on_public_holidays`, currently NULL = treated as closed
 - [ ] Online-booking rules (only needed if online booking is switched on later): minimum notice, maximum advance days, slot interval
 - [ ] Real photos of salon and work (optional; stock images are labelled "Symbolbild")
-- [ ] Team page: names, roles, portraits with consent (page is hidden until then)
+- [ ] Team page: names, roles, portraits with consent (page is hidden until then) — Mitarbeiter → Foto & Website (consent date + proof), then Website → Einstellungen → Team-Seite sichtbar
+- [ ] Retention decisions per category (Einstellungen → Datenschutz & Aufbewahrung) — legal confirmation first; report-only until Step 12
+- [ ] Privacy-notice versions: create, mark as legally reviewed, activate (Einstellungen → Datenschutz)
 - [ ] Staff list (names + e-mails) for account invitations
 
 ## B. Accounts / services (set up by the developer or owner, owned by the salon)
 - [x] Hosting: the owner has a paid Vercel plan (commercial use allowed). Keep usage within the included limits; no plan upgrade
-- [ ] Supabase Free: avoid the 7-day inactivity pause; set up regular manual backups (no automatic backups on Free)
+- [ ] Supabase Free: avoid the 7-day inactivity pause; weekly encrypted manual backups and a **restore drill** before go-live (docs/BACKUP_RESTORE.md)
+- [ ] Production guard active (environment marker = production) and keys rotated before real data; development project only on demand; temporary isolated project for the restore rehearsal — owner approval (docs/REMAINING_WORK.md §8)
 - [ ] CV antivirus: organisational rule "open CVs only on a device with current antivirus" or ClamAV on a salon device (docs §22.13)
 - [ ] Supabase project, region **Frankfurt (eu-central-1)**, owned by the salon or developer, not by the assistant
 - [ ] Resend account + API key (e-mail sending)
@@ -59,23 +62,16 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
   - half days;
   - self-recorded absences of the owner.
 - [ ] **Cloudflare Turnstile** (free, owner account): add the site (production domain + localhost), set `NEXT_PUBLIC_TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` in Vercel (Production), redeploy. Until then the public request form stays disabled (docs/PHASE_5B_ARCHITECTURE.md §20.4)
-- [ ] Open UI from Steps 5–6 (full list: docs/BACKLOG.md):
-  - per-user permissions;
-  - document and photo upload;
-  - team profile editing;
-  - multi-location;
-  - type configuration;
-  - real data for the "Terminanfragen" board and overview widgets;
-  - settings toggles for staff decisions.
+- [x] Open UI from Steps 5–6 completed in Step 11: per-user permissions, documents and photo upload, team profiles with consent, multi-location assignment, type configuration, settings, reports, CMS (remaining small items: docs/BACKLOG.md §A)
 
 ## C. Technical — Phase 5B (Supabase + Auth)
 - [ ] Database migrations, Row Level Security, server-side role checks (docs/DATABASE.md, docs/DASHBOARDS.md §5)
 - [ ] Real login for admin and staff (invitations, own passwords, deactivate without deleting data)
-- [ ] Replace demo data in all dashboards with real data (appointments, attendance, leave, payroll prep, customers)
-- [ ] Admin edits saved for real: Leistungen & Preise, Website, Einstellungen, booking mode
+- [x] Replace demo data in all dashboards with real data (live mode; the protected client demo keeps its demo data) — Step 11
+- [x] Admin edits saved for real: Leistungen & Preise (with price history), Website (CMS with drafts, preview, versions), Einstellungen, booking mode — Step 11
 - [x] **Job application form (/karriere)** → vacancies, applications, private CV bucket (PDF only, signature check, quarantine), logged downloads, admin "Bewerbungen" (Step 7). Open: e-mail notice (Step 10), Turnstile keys + privacy version (B), virus scanner (C11 in BACKLOG)
 - [x] **Request form ("Termin anfragen & Rückruf erhalten")** → `customers` + `appointments` (status requested), admin Termine → Anfragen, Turnstile, rate limit, duplicate check, server validation (Step 6). Open: e-mail to the salon (Step 10), Turnstile keys (B)
-- [ ] Notification centre with real data (Realtime)
+- [x] Notification centre with real data (Step 10; 60-s polling, Realtime is an owner/security decision)
 - [x] Attendance with server time, no offline clocking; corrections with originals kept; monthly accounts; audit (Step 8)
 - [x] Walk-in rule (Herren Friday/Saturday) also enforced on the server (Steps 2 + 6, database)
 - [ ] Remove the dashboard preview gate once auth protects the routes

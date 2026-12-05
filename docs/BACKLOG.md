@@ -3,39 +3,28 @@
 Living list. Every feature that was deferred, prepared without UI, or is still running on demo
 data. Ordered by phase; items move to "done" only after implementation + tests.
 
-Last update: 2026-12-05 (after Step 10). Consolidated inventory with dependencies, security, approval and cost per item: docs/REMAINING_WORK.md.
+Last update: 2026-12-05 (after Step 11). Consolidated inventory with dependencies, security, approval and cost per item: docs/REMAINING_WORK.md.
 
-## A. Final dashboard integration phase (deferred by owner decision 2026-12-04)
+## A. Remaining interface items
 | # | Feature | Prepared in | State |
 | --- | --- | --- | --- |
-| A1 | Per-user permission management UI (grant/revoke overrides, role changes by super admin) | Step 1 (`profile_permission_overrides`, guards, RLS) | DB + RLS ready, UI demo ("Einstellungen → Benutzer & Rollen") |
-| A2 | Upload UI for employee documents (contracts, agreements) incl. share toggle | Step 5 (`employee_documents`, bucket `hr-documents`, policies) | tested via the Storage API, no UI |
-| A3 | Profile photo upload (internal) | Step 5 (bucket `employee-photos`) | no UI |
-| A4 | Team profile editing + publishing with documented consent (`employee_public_profiles`) | Step 5 | no UI; website team page still from `catalogue.ts` |
-| A5 | Multi-location assignment UI, location per shift | Step 5 (`employee_locations`, `location_id` on shifts) | UI uses the home location |
-| A6 | Configuration UI for employment types and absence types | Step 5 | tables + RLS ready |
-| A7 | Warning in the schedule editor when shifts fall outside opening hours | Step 5 | closures/holidays shown in the staff schedule only |
-| A9 | Settings UI for salon data, hours, exceptions, holidays, booking/walk-in rules, booking mode switch | Step 2 tables | Settings page still demo (read-only from content files) |
-| A10 | Services & prices editor saving to the database | Step 3 tables | editor validates only, saves nothing |
-| A11 | Website reads business data, hours, services, prices from the database (content repository switch) | Steps 2–3 | website still reads `src/content/data/*` |
-| A14 | Location filter / multi-location in the appointment UI | Step 6 (data model ready) | single location |
-| A16 | Positioned breaks (start time) so appointments can be checked against breaks | Step 5/6 | breaks are minutes only |
-| A17 | Service durations per audience maintained in the catalogue (needed for online slot booking) | Step 3 | all NULL, admin enters duration on confirmation |
+| A5 | Location per shift in the schedule editor; location filters in appointments/attendance (A14) | Steps 5/6/11 (data model, API accepts `locationId`) | shifts use the default location in the UI; filters appear only when it matters (one location today) |
+| A7 | Warning in the schedule editor when shifts fall outside opening hours | Step 5 | not implemented (appointments are still blocked outside opening hours by the database) |
+| A14 | Location filter / multi-location in the appointment UI | Step 6 | single location |
 | A18 | Interview calendar invitation / several interviews per application | Step 7 | one interview (date, time, note) |
-| A19 | Revenue card and reports page on real data | Step 7 (placeholders) | attendance card done (Step 8); revenue needs a POS; reports page demo |
-| A21 | XLSX/PDF directly on the attendance page | Step 8 | attendance CSV + XLSX/PDF via the payroll export (`art=zeiten`) |
-| A23 | Overnight shifts in the schedule (Step 5) | Step 8 | stamps may cross midnight; plans may not |
-| A24 | JArbSchG weekly checks (40 h, 5-day week) automated | Step 8 | manual review |
-| A25 | Payroll: staff access to superseded (older) released versions | Step 9 | current version only |
-| A26 | Commission basis from real POS revenue (needs a POS/payment integration — cost decision) | Step 9 | preview from catalogue prices |
+| A19 | Revenue card from real revenue | Step 7 | needs a POS (cost decision); reports show estimated values only, clearly labelled |
 | A20 | Optional automatic cancellation of open appointments when a customer requests erasure | Step 6/7 | owner decision; today: cancel first, then anonymise |
+| A24 | JArbSchG weekly checks (40 h, 5-day week) automated | Step 8 | manual review |
+| A26 | Commission basis from real POS revenue (needs a POS/payment integration — cost decision) | Step 9 | preview from catalogue prices |
+| A27 | Location-scoped administrators (an admin restricted to one location) | Step 11 (decision) | owner decision; would require location filters in all RLS policies (docs §25.6) |
+| A28 | Preview of gallery and site-settings drafts on the public layout | Step 11 | page drafts are previewed on `/vorschau/…`; gallery/settings drafts in the editor |
+| A29 | Navigation labels/order in the CMS | Step 11 | protected in code (route structure) — only if requested |
+| A23 | Overnight shifts in plans | Step 8/11 | decided: not supported (opening hours and appointments cannot cross midnight); attendance stamps may |
 
 ## B. Later implementation steps (planned)
 | # | Feature | Step |
 | --- | --- | --- |
-| B4 | CMS (pages, sections, media, gallery, navigation) | 11 |
 | B5 | Retention policies, legal holds, report-only → enforced deletion after approval | 12 |
-| B7 | PDF/Excel reports | 9/12 |
 
 ## C. Production readiness (open)
 | # | Item |
@@ -44,27 +33,26 @@ Last update: 2026-12-05 (after Step 10). Consolidated inventory with dependencie
 | C2 | Browser-based tests on real phones (iPhone Safari, Android Chrome) |
 | C3 | Authentication tests with an unmodified system clock (CI or another machine) |
 | C4 | First super admin via `supabase/bootstrap/first-super-admin.md` |
-| C5 | Separate dev/test database before real data; rotate DB password + secret key (§15.3) |
-| C6 | Supabase Pro + PITR, backup/restore drill (§13) |
+| C5 | Production guard: environment marker so destructive tests/clean-up refuse production (Step 12.1); rotate DB password + secret key before real data (§15.3); development project only on demand (owner decision 2026-12-05, REMAINING_WORK §8) |
+| C6 | Backup/restore: zero-cost manual strategy prepared (docs/BACKUP_RESTORE.md); **restore drill not yet performed** (needs the temporary second project) |
 | C7 | Legal confirmations: leave rules (§19.5), retention periods (§6/§11.7), Datenschutz texts |
 | C8 | Vercel production environment variables; never set test variables there |
 | C9 | Cloudflare Turnstile site + keys (`NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`); public request form stays disabled until then |
-| C10 | Datenschutz text for appointment requests AND applications (Turnstile, data, legal basis Art. 6 (1) b, optional marketing / talent-pool consent); then set both privacy-notice versions in the dashboard |
-| C11 | Virus scanning of uploaded CVs (today: signature checks + quarantine heuristic only, NOT equivalent to antivirus). Free options in docs §22.13: OS antivirus on download (interim), ClamAV on a salon device; ClamAV does not fit serverless hosting |
-| C13 | Hosting: owner has a **paid Vercel plan** (commercial use allowed) — keep usage within its included limits, no upgrade (docs §22.13) |
-| C14 | Supabase Free pauses after 7 days without activity and has no automatic backups: keep-alive (regular use / weekly request) + manual backup exports |
-| C15 | Attendance owner/legal decisions: late/early tolerance, salon-closure credit, credit for "Sonstige" absences, averaging assumption (Mon–Sat), retention periods (ArbZG § 16, MiLoG § 17, § 41 EStG), which admins record their own time (`attendance.track_own`) |
-| C16 | Payroll: professional review of the legal assumptions (docs §23.8), verify minimum-wage rates, verify the accountant/DATEV import layout before using the handover file |
-| C17 | Dependencies: uuid finding resolved (override 11.1.1). **cross-spawn (eslint, dev only) pinned to 7.0.6 — re-check 2026-12-13** whether to adopt the fixed 7.1.x (path not used by our scripts) |
-| C18 | Realtime decision: enabling Supabase Realtime requires handing a short-lived token to page JavaScript (cookies are httpOnly). Until decided: efficient polling fallback (docs §24.4) |
-| C19 | E-mail activation (after SMTP approval): sender domain SPF/DKIM, Resend key, cron trigger for `/api/cron/email`, owner approval in the dashboard; verify current free limits |
-| C20 | Web Push deferred (docs §24.8) — with the PWA step |
-| C21 | Retention periods for messages, notifications and announcements (owner/legal decision; report-only today) |
-| C12 | Recruitment owner decisions: retention period after rejection (proposal 6 months), talent-pool duration, unsolicited applications yes/no, who gets `applications.manage` |
+| C10 | Datenschutz text for appointment requests AND applications; then create, mark as legally reviewed and activate both privacy-notice versions in Einstellungen → Datenschutz |
+| C11 | Virus scanning of uploaded CVs and HR documents (today: content checks, active-PDF rejection, quarantine heuristic — NOT equivalent to antivirus) |
+| C13 | Hosting: owner has a **paid Vercel plan** (commercial use allowed) — keep usage within its included limits, no upgrade |
+| C14 | Supabase Free pauses after 7 days without activity: weekly backup export also keeps the project active |
+| C15 | Attendance owner/legal decisions: tolerances, salon-closure credit, credit for "Sonstige", averaging assumption, retention periods, which admins record their own time |
+| C16 | Payroll: professional review of the legal assumptions (docs §23.8), minimum-wage rates, accountant/DATEV import layout |
+| C17 | Dependencies: **re-check 2026-12-13** — cross-spawn (eslint, dev only, pinned 7.0.6) and glob ≤ 14.0.5 via exceljs (GHSA-c6wh-w8c3-cv3g; vulnerable path not used, fix only in a breaking major; docs §25.6) |
+| C18 | Realtime decision (token in page JavaScript vs. polling fallback, docs §24.4) |
+| C19 | E-mail activation (after SMTP approval): SPF/DKIM, Resend key, cron trigger, owner approval in the dashboard |
+| C20 | Web Push deferred (docs §24.8) |
+| C21 | Retention periods for messages, notifications, announcements, customers, attendance, payroll, documents, website versions (Einstellungen → Datenschutz & Aufbewahrung; report-only until Step 12) |
+| C12 | Recruitment owner decisions: retention after rejection, talent-pool duration, unsolicited applications, who gets `applications.manage` |
+| C22 | Owner content decisions: service durations per audience, cancellation policy, approval mode, public-holiday opening, team page on/off and team profiles with consent, real salon photos |
 
 ## Done
-- Steps 1–10 (see docs/PHASE_5B_ARCHITECTURE.md §14–24).
-- Former B1 (attendance) — Step 8.
-- Former B2 (payroll preparation), B7 partially (PDF/Excel exports for payroll and attendance via exceljs/pdf-lib) — Step 9.
-- Step 10: former B3 (notifications, messaging, announcements, e-mail outbox prepared), A22 (attendance board auto-refresh), A8 (compensation editing — Step 9), uuid advisory.
-- Former A12 (request inbox), A13 (overview tiles), A15 (staff decision toggles), B6 (job applications) — Step 7.
+- Steps 1–11 (see docs/PHASE_5B_ARCHITECTURE.md §14–25).
+- Step 11: A1 (users, roles, individual permissions, history), A2 (HR documents upload/download/share/archive/delete with retention), A3 (internal photo), A4 (team profiles with recorded consent), A5 partially (multi-location assignment per employee), A6 (employment/absence types), A9 (settings on real data incl. locations, hours, exceptions, holidays, booking/walk-in, privacy versions, retention decisions), A10 + A17 (catalogue editor with durations and price history), A11 (website reads published database content), A16 (exact planned breaks + conflict handling), A21 (working-time exports via reports), A25 (staff compensation history incl. corrected versions), B4 (lightweight CMS with drafts, preview, versions, rollback, media library), B7 (CSV/XLSX/PDF reports).
+- Step 10: former B3, A22, A8, uuid advisory. Step 9: B2, B7 partially. Step 8: B1. Step 7: A12, A13, A15, B6.

@@ -1,107 +1,143 @@
-# Remaining work — consolidated inventory after Phase 5B Step 10
+# Remaining work — consolidated inventory after Phase 5B Step 11
 
 Status: 2026-12-05. Sources: `docs/BACKLOG.md`, `docs/HANDOVER_CHECKLIST.md`,
-`docs/PHASE_5B_ARCHITECTURE.md` §14–24, code review of every dashboard page.
+`docs/PHASE_5B_ARCHITECTURE.md` §14–25, `docs/BACKUP_RESTORE.md`, review of every route.
 
 Legend:
-- **Owner** = needs the owner's approval or decision (✔ yes, – no).
-- **Free** = can be done without additional costs (✔ yes, ✖ no, ? depends).
-- **Sec.** = security relevance (H high, M medium, L low).
+- **Owner** = needs the owner's decision or action (✔ / –).
+- **Free** = possible without additional cost (✔ / ✖ / ?).
+- **Blocker** = must be done before go-live (✔) or optional (–).
 
-## 1. Dashboard pages still on demo data (live mode)
-
-The protected client demo may keep demo data; in live mode these pages must use the database.
-**Owner** is "–" for every item in this group.
-
-| # | Page / module | Status | Required work | Dependencies | Sec. | Free |
-| --- | --- | --- | --- | --- | --- | --- |
-| D1 | `/admin/settings` – salon data, opening hours, exceptions, holidays, booking/walk-in rules, booking mode, users & roles | read-only from content files | Real forms on Step-2 tables (`business_settings`, `opening_hours`, `opening_exceptions`, `public_holidays`, `booking_settings`, `walk_in_rules`, `audience_booking_rules`); role/permission UI (see P1) | Step 2 RLS (`settings.manage` + MFA) | M | ✔ |
-| D2 | `/admin/services` – services & prices | editor validates, saves nothing | Saving to Step-3 tables with price history; **durations per audience** (S1) | Step 3; S1 values from owner | M | ✔ |
-| D3 | `/admin/website` – website content | demo | CMS (pages, sections, media, gallery, navigation); website reads from the DB (W1) | D1, D2, media storage | M | ✔ (Storage within 1 GB) |
-| D4 | `/admin/reports` – reports & statistics | demo | Real reports: appointments, attendance, payroll preparation, recruitment; CSV/XLSX/PDF (exceljs/pdf-lib exist) | Steps 6–9 data | M (sensitive aggregates) | ✔ |
-
-## 2. Deferred interfaces (data model ready)
-| # | Feature | Status | Required work | Dependencies | Sec. | Owner | Free |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| P1 | Per-user permission management (grant/revoke, role changes) | DB, guards, RLS ready; UI demo | UI in settings; super admin only for roles; MFA; audit visible | Step 1 guards | **H** | ✔ (who gets what) | ✔ |
-| P2 | Employee documents (contracts, agreements) upload/download, sharing with the employee | bucket + policies tested; no UI | Upload with type/size check, signed access, logging, share toggle | Step 5 bucket `hr-documents` | **H** | – | ✔ (Storage) |
-| P3 | Internal profile photos | bucket ready | Upload, crop, size limit | Step 5 bucket | M | – | ✔ |
-| P4 | Team page profiles with documented consent | table ready | Editor + consent record + publish; website team page from DB | P3, W1 | M (consent) | ✔ (consent texts) | ✔ |
-| P5 | Multi-location assignment, location per shift; location filters (appointments, attendance, payroll) | data model ready | UI only (single location today) | — | L | – | ✔ |
-| P6 | Configuration of employment types and absence types (incl. "credits working time") | tables ready | Settings UI | — | M | ✔ (credit rules) | ✔ |
-| P7 | Schedule warnings when shifts fall outside opening hours | — | Check in the schedule editor | D1 | L | – | ✔ |
-| P8 | Positioned (exact) breaks in schedules | breaks = minutes only | Break start/end per shift; appointment availability checks against breaks | Step 5/6 | L | ✔ (fixed break times?) | ✔ |
-| P9 | Overnight shifts in schedules | not supported (stamps may cross midnight) | Only if ever needed | — | L | ✔ | ✔ |
-| P10 | Several interviews per application, calendar invitation | one interview | Interview table + ICS file (no e-mail before C1) | Step 7 | L | – | ✔ |
-| P11 | Staff access to older released payroll versions | current version only | History view | Step 9 | M | – | ✔ |
-| P12 | Attendance XLSX/PDF directly on the attendance page | via payroll export | Buttons + route | Step 8/9 | L | – | ✔ |
-| P13 | JArbSchG weekly checks (40 h, 5-day week) | manual review | Weekly check in the month review | Step 8 | L | – | ✔ |
-| P14 | Optional automatic cancellation of open appointments on GDPR erasure | refused today (cancel first) | Only if decided | Step 6 | M | ✔ | ✔ |
-| P15 | Commission basis from real revenue (POS) | preview from catalogue prices | POS/payment integration | external system | M | ✔ | ✖ / ? (POS costs) |
-
-## 3. Unresolved business rules (owner decisions; tech ready)
-**Free** is ✔ for every item in this group.
-
-| # | Rule | Where | Current behaviour until decided |
+## 1. Route-by-route dashboard inventory (live mode)
+| Route | Data | Functions | Remaining |
 | --- | --- | --- | --- |
-| S1 | Service durations per audience | services | Confirmation requires a duration entered by the admin; no online slot booking |
-| S2 | Cancellation policy, booking approval mode | booking settings | request + confirmation workflow |
-| S3 | Public holidays: is the salon closed? | locations | treated as closed |
-| S4 | Staff may accept/decline own requests (on) / cancel own appointments (off) | booking settings | as stated, editable |
-| S5 | Late/early tolerance, salon-closure credit, "Sonstige" credit, admins recording own time | attendance | 0 min / no credit / no credit / no |
-| S6 | Retention: applications (6 months proposed), customers, attendance, payroll, messages, notifications, announcements | all | report-only, nothing deleted |
-| S7 | Unsolicited applications, talent-pool duration, who gets `applications.manage` | recruitment | allowed / not offered / admins |
-| S8 | Approval roles for payroll (dual vs single-admin), compensation agreements per employee | payroll | dual approval; none entered |
-| S9 | Staff-to-staff messaging; who publishes announcements | communication | off; `settings.manage` |
-| S10 | Kinder price split (Jungen/Mädchen), approval of all German texts, team page content | content | as in content files |
+| `/admin` | real (Steps 6–10) | today, requests, attendance, leave, badges | revenue tile needs a POS (A19, optional) |
+| `/admin/appointments` | real | requests, confirm/reject/assign/cancel, conflicts incl. planned breaks | location filter (A14, appears with a 2nd location) |
+| `/admin/callbacks` | real | request inbox | – |
+| `/admin/customers` | real | search, duplicates, merge, anonymise | – |
+| `/admin/employees`, `/admin/employees/[id]` | real | profile, access, services, schedule with exact breaks + conflicts, leave, **documents**, **photo & team profile**, **locations** (with 2+ locations), history | location per shift in the editor (A5), warning outside opening hours (A7) |
+| `/admin/attendance` | real | board, corrections, accounts, rules | – |
+| `/admin/leave` | real | approvals | – |
+| `/admin/payroll` | real | preparation, approvals, exports, rules | – |
+| `/admin/nachrichten` | real | notifications, messages, announcements, e-mail status (disabled) | – |
+| `/admin/reports` | **real (Step 11)** | 9 reports, filters, CSV/XLSX/PDF, export log | – |
+| `/admin/services` | **real (Step 11)** | services, prices per audience/length/location, durations, publication, order, archive, qualifications, price history, category texts | durations to be entered by the owner |
+| `/admin/applications` | real | applications, vacancies, privacy/retention | – |
+| `/admin/website` | **real (Step 11)** | pages (texts, sections, SEO), settings, gallery, media library, drafts → preview → publish → versions → rollback | gallery/settings draft preview on the public layout (A28, optional) |
+| `/admin/settings` | **real (Step 11)** | salon, locations, hours, exceptions, holidays, booking, audiences/walk-in, employment/absence types, rules overview, privacy versions, retention decisions, users & roles | – |
+| `/staff` … `/staff/leave` | real | own data | – |
+| `/staff/schedule` | real | shifts + exact planned breaks | – |
+| `/staff/compensation` | real | released summaries + history incl. corrected versions | – |
+| `/staff/dokumente` | **new (Step 11)** | own shared documents | – |
+| `/staff/nachrichten`, `/staff/ankuendigungen` | real | – | – |
+| Public pages | approved files + **published database content** | forms disabled until Turnstile/privacy version | owner content (§3) |
+| `/vorschau/…` | drafts (admins only) | – | – |
+Demo data remains only in the protected client demo (separate mode, never in production).
 
-## 4. Legal confirmations (professional review) ⚖
-**Owner** is ✔ for every item in this group. **Free** is ✔ unless stated otherwise.
+## 2. Remaining unfinished features
+| # | Item | Status | Required work | Dependencies | Sec. | Owner | Free | Blocker |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A5/A14 | Location per shift, location filters | data + API ready | selectors in the schedule editor and lists | a second location | L | – | ✔ | – |
+| A7 | Schedule warning outside opening hours | DB blocks appointments anyway | hint in the editor | – | L | – | ✔ | – |
+| A18 | Several interviews, calendar invitation | one interview | table + ICS | – | L | – | ✔ | – |
+| A19/A26 | Real revenue, commission from revenue | estimates only (labelled) | POS integration | POS choice | M | ✔ | ✖/? | – |
+| A20 | Auto-cancel on erasure request | manual | only if decided | – | M | ✔ | ✔ | – |
+| A24 | JArbSchG weekly checks | manual | weekly check | – | L | – | ✔ | – (✔ if minors are employed) |
+| A27 | Location-scoped administrators | not implemented | location filters in all RLS policies | decision | **H** | ✔ | ✔ | – |
+| A28 | Gallery/settings draft preview on the public layout | editor preview | preview route extension | – | L | – | ✔ | – |
+| A29 | Navigation editing | protected in code | only if requested | – | L | ✔ | ✔ | – |
+| R12 | Web Push | deferred | PWA | – | L | – | ✔ | – |
+| R11 | Realtime | polling 60 s | token decision | security review | M | ✔ | ✔ | – |
+| B5 | Retention/deletion job | report-only | Step 12+ after decisions | S6, L4 | **H** | ✔ | ✔ | – (✔ before real data ages) |
 
+## 3. Owner decisions (enter in the dashboard; nothing was invented)
+| # | Decision | Where | Until decided |
+| --- | --- | --- | --- |
+| S1 | Service durations per audience | Leistungen & Preise | confirmation needs a duration in the appointment |
+| S2 | Cancellation policy, approval mode | Einstellungen → Buchung | none published; manual confirmation |
+| S3 | Open on public holidays? | Einstellungen → Standorte | treated as closed |
+| S5 | Attendance tolerances, closure/"Sonstige" credit | Zeiterfassung → Regeln | 0 min / no credit |
+| S6 | Retention per category | Einstellungen → Datenschutz & Aufbewahrung (+ Bewerbungen, Nachrichten) | report-only |
+| S7 | Unsolicited applications, talent pool, `applications.manage` holders | Bewerbungen / Benutzer & Rollen | allowed / not offered / admins |
+| S8 | Payroll dual approval vs. single admin, compensation agreements | Lohnvorbereitung → Regeln, Mitarbeiter | dual approval; none entered |
+| S9 | Staff-to-staff messages, announcement publishers | Nachrichten → Einstellungen | off; `settings.manage` |
+| S10 | Kinder price split, approval of all German texts | Website / Leistungen | as in the content files |
+| S11 | Team page on/off, team profiles with consent, real photos | Mitarbeiter → Foto & Website, Website → Einstellungen/Medien | team page hidden; stock images labelled |
+| S12 | Location-scoped admins (A27), Realtime (R11), POS (A19) | – | not implemented |
+
+## 4. Legal assumptions requiring professional confirmation
 | # | Topic | Reference |
 | --- | --- | --- |
 | L1 | Leave rules (collective agreement, carry-over, half days) | §19.5 |
-| L2 | Working-time assumptions (averaging Mon–Sat, rest period, Sunday/holiday) | §22.6 |
-| L3 | Payroll assumptions (BUrlG reference period, EFZG 6 weeks/waiting period, minimum-wage exceptions, garnishment), minimum-wage rates | §23.8 |
-| L4 | Retention periods (HGB/AO/EStG/ArbZG/MiLoG/AGG/GDPR) | §6, §11.7, §21.6, §22.9, §23.8 |
-| L5 | Datenschutz texts (requests, applications, Turnstile, hosting, Supabase, Resend) and Impressum | HANDOVER D |
-| L6 | Accountant/DATEV import layout of the handover file | §23.7 |
+| L2 | Working-time assumptions (averaging Mon–Sat, rest period, Sunday/holiday), statutory values in the attendance rules | §22.6 |
+| L3 | Payroll assumptions, minimum-wage rates | §23.8 |
+| L4 | Retention periods (HGB/AO/EStG/ArbZG/MiLoG/AGG/GDPR) incl. HR documents and backups | §6, §11.7, §21.6, §22.9, §23.8, BACKUP_RESTORE §3 |
+| L5 | Datenschutz texts (requests, applications, Turnstile, hosting, Supabase, Resend, CMS media) and Impressum; CMS publishes legal pages only with confirmation | HANDOVER D, §25.4 |
+| L6 | Accountant/DATEV import layout | §23.7 |
+| L7 | Consent wording for team profiles and photos | §25.2 |
 
-Free: ✔, except possible costs for the professionals themselves.
-
-## 5. Production readiness
-| # | Item | Status | Dependencies | Sec. | Owner | Free |
+## 5. Production configuration requirements
+| # | Item | Status | Sec. | Owner | Free | Blocker |
 | --- | --- | --- | --- | --- | --- | --- |
-| R1 | First super admin (bootstrap procedure) | documented, not executed | SMTP (R2) for the invitation e-mail | **H** | ✔ (owner e-mail, authenticator) | ✔ |
-| R2 | SMTP (Resend) + German Auth templates; business e-mail activation | not configured (approval required) | domain, SPF/DKIM | M | ✔ | ✔ (free plan 100/day) |
-| R3 | Cloudflare Turnstile keys; then both privacy-notice versions | public forms disabled until then | L5 | M | ✔ | ✔ |
-| R4 | Mobile tests on real devices (iPhone Safari, Android Chrome) | not done (no browser automation here) | — | M | – | ✔ |
-| R5 | Auth tests with an unmodified system clock (CI / other machine) | open (dev PC clock VPN-controlled) | — | M | – | ✔ (GitHub Actions minutes) |
-| R6 | Separate dev/test database before real data; rotate DB password + secret key | open | second free project (Supabase allows 2) — **needs approval** (no new project without it) | **H** | ✔ | ✔ |
-| R7 | Backups: Supabase Free has no automatic backups/PITR → manual exports + restore drill; avoid the 7-day inactivity pause | open | — | **H** | ✔ | ✔ (manual) / ✖ (Pro PITR) |
-| R8 | Vercel production environment variables (never test variables) | open | deployment approval | **H** | ✔ | ✔ (existing plan) |
-| R9 | Merge `client-demo` fixes / reconcile local `main` with `origin/main` before go-live | open | — | M | ✔ (push) | ✔ |
-| R10 | CV antivirus: organisational rule or ClamAV on a salon device | quarantine heuristic only | — | M | ✔ | ✔ |
-| R11 | Realtime decision (token in the browser) | polling fallback active | security review | M | ✔ | ✔ |
-| R12 | Web Push (PWA) | deferred | PWA step | L | – | ✔ |
-| R13 | Dependency re-check: cross-spawn fix (2026-12-13), regular `npm audit` | open | — | M | – | ✔ |
-| R14 | Retention/deletion job (enforce approved periods, legal holds) | Step 12 | S6, L4 | **H** | ✔ | ✔ |
-| R15 | Domain, sitemap/canonical, Search Console, Google Business Profile | open | domain | L | ✔ | ✔ |
-| R16 | End the client demo (rotate DEMO_* variables, revoke share link) | open | go-live | M | ✔ | ✔ |
+| R1 | First super admin (bootstrap) | documented | **H** | ✔ | ✔ | ✔ |
+| R2 | SMTP (Resend) + German Auth templates | not configured (approval) | M | ✔ | ✔ (free tier) | ✔ (invitations need e-mail) |
+| R3 | Cloudflare Turnstile keys | forms disabled | M | ✔ | ✔ | ✔ for the public forms |
+| R4 | Real-device tests (iPhone Safari, Android Chrome) | open | M | ✔ | ✔ | ✔ |
+| R5 | Auth tests with an unmodified clock (CI/other machine) | open | M | – | ✔ | ✔ |
+| R6 | Production safety guard (environment marker; destructive tests/clean-up refuse production) + rotate DB password + secret key; dev project only on demand (owner decision 2026-12-05) | planned (§8) | **H** | ✔ | ✔ | ✔ |
+| R7 | Backups + **restore drill** | strategy prepared, drill open | **H** | ✔ | ✔ | ✔ |
+| R8 | Vercel production env vars (no test variables) | open | **H** | ✔ | ✔ | ✔ |
+| R9 | Reconcile `main` with `origin/main` (+ `client-demo` fixes) | open | M | ✔ (push) | ✔ | ✔ |
+| R10 | Antivirus rule for CVs/HR documents | heuristics only | M | ✔ | ✔ | ✔ (organisational rule) |
+| R13 | Dependency re-check (cross-spawn, glob) | 2026-12-13 | M | – | ✔ | – |
+| R15 | Domain, DNS, sitemap/canonical, Search Console, Business Profile | open | L | ✔ | ✔ | ✔ (domain) |
+| R16 | End the client demo | open | M | ✔ | ✔ | ✔ |
+| R17 | Supabase Auth settings (site/redirect URLs, sign-up off, password policy, MFA) | documented §18.6 | **H** | ✔ | ✔ | ✔ |
 
-## 6. Website (public)
-**Owner** is ✔ for every item in this group. **Free** is ✔ unless stated otherwise.
+## 6. Free-tier estimate (after Step 11)
+Database < 50 MB for years at 5–25 employees (500 MB limit); Storage 50–200 MB (1 GB limit;
+overview in Website → Medien); egress well below 5 GB (cached pages and images); Vercel within
+the existing plan (no image optimisation used for uploads, reports on demand). Details: §24.4,
+§25.7.
 
-| # | Item | Status | Required work |
+## 7. Launch blockers vs. optional improvements
+- **Blockers:** R1, R2, R3 (public forms), R4, R5, R6 (production guard + key rotation), R7 (restore drill on a temporary isolated project), R8, R9, R10, R15, R16,
+  R17; legal confirmations L4, L5 (texts before forms open); owner content needed for a correct
+  website (S2 if a policy is published, S3, S10 approval).
+- **Optional / later:** A5/A14, A7, A18, A19/A26, A20, A24 (unless minors), A27, A28, A29, R11,
+  R12, B5 (before data reaches the first retention limit).
+
+## 8. Step 12 — production launch plan (revised 2026-12-05)
+
+Owner decision: **no permanent second Supabase project.** The existing project stays the
+production database. A free development project is created only when database development or
+testing requires it, and deleted afterwards. A **temporary isolated free project** is used for the
+mandatory backup/restore rehearsal (owner approval required). No infrastructure change without
+approval; no additional cost.
+
+### 8.1 Guarantees (built in Step 12.1, code only — no infrastructure)
+| # | Guarantee | How |
+| --- | --- | --- |
+| G1 | Migrations and seeds reproducible | all schema in `supabase/migrations` (+ rollback per migration); reference data seeded inside the migrations; a documented "fresh project" procedure applies them in order and verifies them with the schema snapshot + pgTAP suites |
+| G2 | Destructive tests and clean-up blocked against production | a database **environment marker** (`private.environment`: `development` / `production`, changeable only by the owner in the SQL console) checked by every pgTAP suite, the E2E test, the clean-up SQL and the migration trial runner; they refuse to run when the marker says `production` — in addition to today's "no users / no customers" pre-flight. The marker is set to `production` at go-live (Step 12.6) |
+| G3 | Development environments easy to recreate | script/runbook: create free project → `db push` → optional anonymised fixtures (no real data) → set marker `development` → `.env.development.local` (never committed) → run suites; teardown = delete the project |
+| G4 | Backup/restore verification mandatory | launch checklist item that blocks go-live until the rehearsal (docs/BACKUP_RESTORE.md §5) has been recorded as successful |
+| G5 | No real production data in development | dev projects get migrations + synthetic fixtures only; backups are restored only into the temporary rehearsal project, which is deleted right after verification |
+| G6 | No additional cost | Free plan for every temporary project; nothing is upgraded |
+
+### 8.2 Roadmap
+| # | Task | Who | Approval |
 | --- | --- | --- | --- |
-| W1 | Website reads business data, hours, services, prices, team from the DB | content files | Content repository switch, caching/revalidation |
-| W2 | Real photos (optional), team page with consent | stock images labelled "Symbolbild"; team hidden | Assets + consent (P4) |
-| W3 | Online slot booking (mode ONLINE_ONLY/BOTH) | off by design | Only after S1 durations and an availability review |
-
-## 7. Suggested order for Step 11 (all free)
-1. D1 + P1 + P6: settings, roles/permissions, type configuration (security-relevant, unblocks the rest).
-2. D2 + S1 + P8: services/prices with durations, positioned breaks.
-3. P2 + P3 + P4 + W1: documents, photos, team profiles, website from the DB.
-4. D4 + P12: reports with exports.
-5. P5, P7, P10, P11, P13: smaller interface items.
-6. D3 (CMS) as the final part of Step 11, or as its own step if the scope is too large.
+| 12.1 | Production guard (G2): marker migration + checks in tests, clean-up and trial runner; fresh-project runbook (G1, G3); go-live checklist with the mandatory restore item (G4) | Claude | approval of the plan (this list) |
+| 12.2 | Decisions: SMTP/Resend, Turnstile, domain, approval for the temporary rehearsal project | **Owner** | – |
+| 12.3 | Supabase Auth settings (site/redirect URLs, sign-up off, password policy, MFA), SMTP via Resend + German templates | **Owner** in Supabase/Resend; Claude prepares texts and exact values | ✔ |
+| 12.4 | Resend domain verification (SPF/DKIM), Cloudflare Turnstile site + keys | **Owner** | ✔ |
+| 12.5 | Legal review of Datenschutz/Impressum; texts entered in the CMS, published with confirmation; privacy versions reviewed + activated | **Owner** + professional; Claude assists | ✔ |
+| 12.6 | Final test run on the still-empty production project, then: rotate DB password + secret key, set marker `production` (from now on all destructive tests refuse this project) | Claude runs tests; **Owner** rotates keys and sets the marker | ✔ |
+| 12.7 | Backup export + **restore rehearsal** on a temporary isolated free project (created by the owner, deleted afterwards); results recorded | Claude (procedure, verification) + **Owner** (create/delete project) | ✔ |
+| 12.8 | Reconcile `main` with `origin/main`, merge client-demo fixes, final build/lint/typecheck | Claude (local); **push only with approval** | ✔ |
+| 12.9 | Vercel production env vars (no test/demo variables), deployment | **Owner** with Claude's checklist | ✔ |
+| 12.10 | First super admin (bootstrap), real-device tests, auth test with an unmodified clock (CI) | **Owner** + Claude | ✔ |
+| 12.11 | Real data (employees, invitations, schedules, durations, retention decisions), Search Console/Business Profile, end the client demo | **Owner** | – |
+| later | Future database work: create a free dev project on demand (G3), develop/test there, apply reviewed migrations to production, delete the dev project | Claude + **Owner** (project) | ✔ each time |
+| later | Retention/deletion job after decisions (B5) | Claude | ✔ |

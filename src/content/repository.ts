@@ -1,81 +1,36 @@
 import "server-only";
-import { z } from "zod";
+import { authEnabled } from "@/features/auth/config";
 import { summarizeHours } from "@/lib/hours";
 import type { SiteChrome } from "./view";
-import { business as businessData, navigation as navigationData, siteSettings as settingsData } from "./data/business";
-import { categories as categoryData, employees as employeeData, gallery as galleryData, services as serviceData } from "./data/catalogue";
-import { media as mediaData } from "./data/media";
-import { pages as pageData } from "./data/pages";
-import {
-  business, category, employee, galleryItem, mediaAsset, navigation, page, service, siteSettings,
-  type AudienceSlug, type Business, type Category, type Employee, type GalleryItem, type MediaAsset,
-  type Navigation, type Page, type Service, type SiteSettings,
-} from "./schema";
+import { getRemoteContent, type RemoteContent } from "./remote";
+import { baseStore, buildStore, type ContentStore, type Drafts } from "./store";
+import type { AudienceSlug, Business, Category, Employee, GalleryItem, MediaAsset, Navigation, Page, Service, SiteSettings } from "./schema";
 
 /**
  * Content repository — the ONLY place pages/components get business content from.
  *
- * Today: validated local mock data (src/content/data). Later: Supabase queries with the same
- * return types (see docs/CMS_ARCHITECTURE.md §4). Functions are async on purpose so the call
- * sites don't change when the source becomes remote.
- *
- * Validation runs once per process; invalid content fails the build (never a broken page).
+ * Baseline: validated content files (src/content/data) = the approved content. With Supabase
+ * (live mode) the PUBLISHED database content is merged over it (business data, hours,
+ * booking, catalogue, team profiles with consent, media library, CMS documents), cached under
+ * the tag "content" and revalidated after every admin change. The protected client demo and
+ * the local preview keep using the files only.
  */
+const merged = new WeakMap<RemoteContent, ContentStore>();
 
-type ContentStore = {
-  business: Business;
-  navigation: Navigation;
-  settings: SiteSettings;
-  categories: Category[];
-  services: Service[];
-  employees: Employee[];
-  gallery: GalleryItem[];
-  media: Map<string, MediaAsset>;
-  pages: Page[];
-};
-
-let store: ContentStore | null = null;
-
-function load(): ContentStore {
-  if (store) return store;
-  const mediaList = z.array(mediaAsset).parse(mediaData);
-  const s: ContentStore = {
-    business: business.parse(businessData),
-    navigation: navigation.parse(navigationData),
-    settings: siteSettings.parse(settingsData),
-    categories: z.array(category).parse(categoryData),
-    services: z.array(service).parse(serviceData),
-    employees: z.array(employee).parse(employeeData),
-    gallery: z.array(galleryItem).parse(galleryData),
-    media: new Map(mediaList.map((m) => [m.id, m])),
-    pages: z.array(page).parse(pageData),
-  };
-  assertReferences(s);
-  store = s;
+async function load(): Promise<ContentStore> {
+  if (!authEnabled()) return baseStore();
+  const remote = await getRemoteContent();
+  if (!remote) return baseStore();
+  let s = merged.get(remote);
+  if (!s) { s = buildStore(remote); merged.set(remote, s); }
   return s;
 }
 
-/** Referential integrity: every imageId / employeeId must exist (like foreign keys later). */
-function assertReferences(s: ContentStore) {
-  const missing: string[] = [];
-  const img = (ref: string | null | undefined, where: string) => {
-    if (ref && !s.media.has(ref)) missing.push(`${where} → media "${ref}"`);
-  };
-  s.categories.forEach((c) => { img(c.heroImageId, `category ${c.id}`); img(c.detailImageId, `category ${c.id}`); });
-  s.gallery.forEach((g) => img(g.imageId, `gallery ${g.id}`));
-  s.employees.forEach((e) => img(e.imageId, `employee ${e.id}`));
-  s.navigation.menu.forEach((m) => img(m.imageId, `menu ${m.href}`));
-  const staff = new Set(s.employees.map((e) => e.id));
-  s.services.forEach((sv) => sv.employeeIds.forEach((e) => { if (!staff.has(e)) missing.push(`service ${sv.id} → employee "${e}"`); }));
-  for (const p of s.pages) {
-    for (const sec of p.sections) {
-      const where = `page "${p.slug}" section ${sec.id}`;
-      if ("imageId" in sec) img(sec.imageId as string | null, where);
-      if ("imageIds" in sec) (sec.imageIds as string[]).forEach((i) => img(i, where));
-      if (sec.type === "hero-cinematic") sec.slides.forEach((sl) => { img(sl.imageId, where); img(sl.insetImageId, where); });
-    }
-  }
-  if (missing.length) throw new Error(`Content reference errors:\n${missing.join("\n")}`);
+/** CMS preview (admins only, called by the protected preview route): drafts over published content. */
+export async function getPreviewPage(slug: string, drafts: Drafts): Promise<Page | null> {
+  const s = buildStore(authEnabled() ? await getRemoteContent() : null, drafts);
+  const p = s.pages.find((x) => x.slug === slug);
+  return p ? { ...p, sections: p.sections.filter((x) => x.visible) } : null;
 }
 
 const byOrder = <T extends { order: number }>(a: T, b: T) => a.order - b.order;
@@ -83,19 +38,19 @@ const byOrder = <T extends { order: number }>(a: T, b: T) => a.order - b.order;
 /* ------------------------------------------------------------------ public API */
 
 export async function getBusiness(): Promise<Business> {
-  return load().business;
+  return (await load()).business;
 }
 
 export async function getNavigation(): Promise<Navigation> {
-  return load().navigation;
+  return (await load()).navigation;
 }
 
 export async function getSiteSettings(): Promise<SiteSettings> {
-  return load().settings;
+  return (await load()).settings;
 }
 
 export async function getCategories(): Promise<Category[]> {
-  return load().categories.filter((c) => c.visible).sort(byOrder);
+  return (await load()).categories.filter((c) => c.visible).sort(byOrder);
 }
 
 export async function getCategory(slug: AudienceSlug): Promise<Category | undefined> {
@@ -104,27 +59,27 @@ export async function getCategory(slug: AudienceSlug): Promise<Category | undefi
 
 /** Visible services. With an audience: only services offered for it (`prices[audience].available`). */
 export async function getServices(audience?: AudienceSlug | null): Promise<Service[]> {
-  return load()
+  return (await load())
     .services.filter((s) => s.visible && (!audience || s.prices[audience].available))
     .sort(byOrder);
 }
 
 export async function getEmployees(): Promise<Employee[]> {
-  return load().employees.filter((e) => e.visible).sort(byOrder);
+  return (await load()).employees.filter((e) => e.visible).sort(byOrder);
 }
 
 export async function getGallery(collection: GalleryItem["collection"]): Promise<GalleryItem[]> {
-  return load().gallery.filter((g) => g.visible && g.collection === collection).sort(byOrder);
+  return (await load()).gallery.filter((g) => g.visible && g.collection === collection).sort(byOrder);
 }
 
 export async function getMedia(id: string | null | undefined): Promise<MediaAsset | null> {
   if (!id) return null;
-  return load().media.get(id) ?? null;
+  return (await load()).media.get(id) ?? null;
 }
 
 /** Synchronous resolver for use inside a render pass after content is loaded. */
 export async function getMediaResolver(): Promise<(id: string) => MediaAsset> {
-  const m = load().media;
+  const m = (await load()).media;
   return (id: string) => {
     const asset = m.get(id);
     if (!asset) throw new Error(`Unknown media id "${id}"`);
@@ -133,7 +88,7 @@ export async function getMediaResolver(): Promise<(id: string) => MediaAsset> {
 }
 
 export async function getStockMedia(): Promise<MediaAsset[]> {
-  return [...load().media.values()].filter((m) => m.credit);
+  return [...(await load()).media.values()].filter((m) => m.credit);
 }
 
 /**
@@ -144,25 +99,27 @@ const FEATURE_GATED: Record<string, keyof SiteSettings["features"]> = {
   team: "teamPageVisible",
   karriere: "careersPageVisible",
 };
-function featureEnabled(slug: string): boolean {
+function featureEnabled(store: ContentStore, slug: string): boolean {
   const flag = FEATURE_GATED[slug];
-  return !flag || load().settings.features[flag];
+  return !flag || store.settings.features[flag];
 }
 /** Href of a gated page that is currently switched off ("/team" while hidden). */
-function isHiddenHref(href: string): boolean {
-  return href.startsWith("/") && !featureEnabled(href.slice(1).split(/[?#]/)[0]);
+function isHiddenHref(store: ContentStore, href: string): boolean {
+  return href.startsWith("/") && !featureEnabled(store, href.slice(1).split(/[?#]/)[0]);
 }
 
 /** Published + visible page, or null (→ notFound). Future: `{ preview: true }` returns drafts. */
 export async function getPage(slug: string): Promise<Page | null> {
-  const p = load().pages.find((x) => x.slug === slug);
-  if (!p || p.status !== "published" || !p.visible || !featureEnabled(slug)) return null;
+  const store = await load();
+  const p = store.pages.find((x) => x.slug === slug);
+  if (!p || p.status !== "published" || !p.visible || !featureEnabled(store, slug)) return null;
   return { ...p, sections: p.sections.filter((s) => s.visible) };
 }
 
 export async function getPublishedSlugs(): Promise<string[]> {
-  return load()
-    .pages.filter((p) => p.status === "published" && p.visible && !p.seo.noindex && featureEnabled(p.slug))
+  const store = await load();
+  return store
+    .pages.filter((p) => p.status === "published" && p.visible && !p.seo.noindex && featureEnabled(store, p.slug))
     .map((p) => p.slug);
 }
 
@@ -178,7 +135,8 @@ export function mapsUrlFor(b: Business): string {
 
 /** Global chrome (header, menu, footer) as one client-safe object. */
 export async function getSiteChrome(): Promise<SiteChrome> {
-  const { business: b, navigation: n, settings: s, media } = load();
+  const store = await load();
+  const { business: b, navigation: n, settings: s, media } = store;
   return {
     name: b.name,
     shortName: b.shortName,
@@ -189,11 +147,11 @@ export async function getSiteChrome(): Promise<SiteChrome> {
     addressLine: `${b.address.street}, ${b.address.postalCode} ${b.address.city}`,
     mapsUrl: mapsUrlFor(b),
     hoursLines: summarizeHours(b.hours),
-    primaryNav: n.primary.filter((l) => !isHiddenHref(l.href)),
-    secondaryNav: n.secondary.filter((l) => !isHiddenHref(l.href)),
+    primaryNav: n.primary.filter((l) => !isHiddenHref(store, l.href)),
+    secondaryNav: n.secondary.filter((l) => !isHiddenHref(store, l.href)),
     cta: n.cta,
     legalNav: n.legal,
-    menu: n.menu.filter((m) => !isHiddenHref(m.href)).map((m) => ({ label: m.label, href: m.href, primary: m.primary, image: media.get(m.imageId)! })),
+    menu: n.menu.filter((m) => !isHiddenHref(store, m.href)).map((m) => ({ label: m.label, href: m.href, primary: m.primary, image: media.get(m.imageId)! })),
     footerTagline: s.footerTagline,
     bandWords: s.footerBandWords,
     stockLabel: s.stockLabel,
@@ -205,15 +163,20 @@ export async function getSiteChrome(): Promise<SiteChrome> {
 
 /** All pages incl. drafts/hidden/noindex — for the admin CMS overview only (read-only). */
 export async function listAllPages(): Promise<Page[]> {
-  return load().pages;
+  return (await load()).pages;
 }
 
 /** All services incl. hidden ones — for the admin CMS overview only (read-only). */
 export async function listAllServices(): Promise<Service[]> {
-  return [...load().services].sort(byOrder);
+  return [...(await load()).services].sort(byOrder);
 }
 
 /** Media library — for the admin CMS overview only (read-only). */
 export async function listMedia(): Promise<MediaAsset[]> {
-  return [...load().media.values()];
+  return [...(await load()).media.values()];
+}
+
+/** All gallery items incl. hidden ones — for the admin CMS only. */
+export async function listAllGallery(): Promise<GalleryItem[]> {
+  return [...(await load()).gallery].sort(byOrder);
 }

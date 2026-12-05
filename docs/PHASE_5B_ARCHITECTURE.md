@@ -2316,3 +2316,86 @@ See the consolidated inventory in `docs/REMAINING_WORK.md`. Proposal for Step 11
 - Positioned breaks in schedules (A16); schedule warnings outside opening hours (A7).
 - Reports page on real data (appointments, attendance, payroll preparation, recruitment) with CSV/XLSX/PDF exports.
 - Removal of the remaining demo data paths from the live mode (demo stays only for the protected client demo).
+
+## 25. Step 11 — Dashboard integration, administrative configuration, reports, website CMS (APPLIED 2026-12-05)
+
+### 25.1 Files
+| Area | Files |
+| --- | --- |
+| Database | migration `20261206100000_administration`, rollback, test `0011_administration.test.sql` (119); older suites scoped to their own step (cumulative allow-list in 0011) |
+| API | `/api/verwaltung/[aktion]` (salon, standort, oeffnungszeiten, ausnahme(-loeschen), feiertag(-loeschen), buchung, bereiche, beschaeftigungsart, abwesenheitsart, aufbewahrung, datenschutz-neu/-geprueft/-aktivieren, rolle, recht, verlauf); `/api/katalog/[aktion]` (speichern, reihenfolge, kategorie, qualifikationen, historie); `/api/personal/dokument` (upload, download), `/api/personal/foto`, new `/api/personal/[aktion]` actions (dokument-*, profil-speichern, standorte; dienstplan/ausnahme with planned breaks and conflict resolution); `/api/berichte` (JSON, CSV, XLSX, PDF); `/api/website/[aktion]` (entwurf, verwerfen, veroeffentlichen, wiederherstellen, versionen, medium, medium-loeschen), `/api/website/medien` (upload/replace) |
+| Shared server code | `src/features/admin/{action-route,repository,catalogue,cms,files,report-shape,report-export,types}.ts`, `src/features/staff/{extras,extras-types}.ts`, `src/content/{remote,store}.ts` (database overlay), `src/content/repository.ts` (async store) |
+| UI | `components/dashboard/settings/{SettingsLive,SettingsPeople,UsersRoles}.tsx`, `catalogue/ServicesLive.tsx`, `reports/ReportsLive.tsx`, `website/WebsiteCms.tsx`, `personal/EmployeeExtras.tsx` (documents, photo & team profile, locations), schedule tab with exact breaks + conflict dialog; pages `/admin/settings`, `/admin/services`, `/admin/reports`, `/admin/website` (live branches), `/staff/dokumente`, `/staff/compensation` (history), `/staff/schedule` (breaks), protected preview `/vorschau/[[...slug]]` |
+| Dependencies | `sharp@0.35.5` added as explicit dependency (already installed by Next.js; Apache-2.0; published 2026-09-27). No paid service, no new external API |
+
+### 25.2 Data model (new / changed)
+| Object | Purpose |
+| --- | --- |
+| `locations` insert (+ trigger `init_location`) | further locations with their own booking settings (REQUEST_ONLY) and audience rules; the default location stays default |
+| `retention_settings` | owner decisions per data category (NULL = not decided), approval stamp; **report-only**, nothing deleted (Step 12) |
+| `privacy_notice_versions` + `activate_privacy_notice` | version history; activation only for versions marked as legally reviewed; activation does not open any public form (Turnstile still required) |
+| `admin_user_overview`, `set_user_role`, `set_permission_override`, `account_history` | user overview (MFA state, overrides for super admins), role changes and per-person overrides with mandatory reason (audit), history; guards from Step 1 unchanged (no super-admin-only grants, no own changes, last super admin protected) |
+| `work_schedule_breaks`, `schedule_exception_breaks`, `employee_breaks`, `plan_issue`, `plan_conflicts`, `resolve_plan_conflicts`, `set_schedule_exception`, `delete_schedule_exception`, `employee_planned_breaks`; `set_work_schedule` + breaks/resolution | exact planned breaks (several per shift, weekly and date-specific); break inside the shift, no overlaps; appointments inside a break are blocked (`EMPLOYEE_BREAK`); a plan change that no longer covers a confirmed appointment is refused with the list of appointments unless the admin explicitly keeps them (`termine_beibehalten`, logged); planned breaks never touch attendance |
+| `save_service` | service + all prices in one transaction (price history per change, no version for unchanged prices); new services start hidden |
+| `employees.photo_path`, `employee_documents.retain_until`, `document_access`, `document_access_log`, `delete_employee_document` | internal photo; download only after a permission check + access log; deletion only when archived, never before `retain_until`, with reason |
+| `employee_public_profiles` + consent fields + guard | consent recorded with who/when; publishing without consent remains an error; withdrawal unpublishes immediately |
+| `admin_report`, `log_report_export` | aggregated on-demand reports (appointments, services, employees, locations, customers, working time, absences, applications, payroll); kind-specific permissions; exports logged |
+| `my_payroll_history` | employee's released versions incl. superseded ones (no notes) |
+| `site_content`, `site_content_versions` (immutable), `save_content_draft`, `discard_content_draft`, `publish_content`, `restore_content_version` | structured CMS documents: draft → publish (version) → rollback via draft; anon reads only `published`; legal pages need `legal_confirmed` |
+| bucket `website-media` (public), `media_assets`, `media_usage`, `media_overview`, `replace_media_file`, `delete_media`, `storage_usage` | public website media separate from the private buckets; safe replacement (same id); referenced images cannot be deleted; storage overview against the free quota |
+| `appointment_issues`, `issue_message` | + `EMPLOYEE_BREAK` (same blocking rule as all other issues) |
+
+### 25.3 Website: database overlay and caching
+- The content files stay the **approved baseline**. In live mode `src/content/remote.ts` reads the PUBLISHED database content with the **anonymous key only** (RLS: no drafts, no hidden services, no profiles without consent can ever enter the public cache) and `src/content/store.ts` merges it, validated by the same Zod schemas. Invalid parts fall back to the baseline instead of breaking the site.
+- Cache: `'use cache'` + tag `content` (`cacheLife('hours')`, on errors `minutes`); every admin change calls `revalidateTag('content', { expire: 0 })` → the next visit renders fresh (admins expect a publication to be visible immediately; low traffic). Verified on the production build (§25.9 #7).
+- Verified: database values equal the content files (address, phone, hours, booking/walk-in, categories, 19 services) → the public site is unchanged until an admin edits something.
+- Images from the media library are uploaded as WebP (max. 2000 px, no metadata) and served `unoptimized` → no image-optimisation quota is used.
+- Preview: `/vorschau/<slug>` renders the page with its draft for admins with `website.manage` + MFA only (everyone else: not found), noindex, never cached; known paths are prerendered as an empty shell, the draft is loaded per request.
+- Gallery and site-settings drafts are previewed in the editor; the page preview shows page drafts.
+
+### 25.4 CMS protections
+- Structured fields only: texts, switches, numbers, image choice, SEO title/description/noindex, section visibility, gallery items. No HTML is interpreted; text is rendered escaped (E2E: `<script>` stays text).
+- Server validation of every draft: Zod schema, **unchanged section ids/types/order** (layout protected), safe links only (`/…`, `tel:`, `mailto:`, `https://`), images must exist, legal pages stay visible.
+- Legal pages (Impressum, Datenschutz): publication only with the explicit confirmation of the legal review (database + API). No legal text was written or changed.
+
+### 25.5 Uploads
+| Upload | Checks |
+| --- | --- |
+| HR documents (private) | type from content (PDF/JPG/PNG), ≤ 10 MB, **active PDFs refused** (`/JavaScript`, `/OpenAction`, `/Launch`, embedded files …), random file name, row + file or nothing; download via 60-s signed URL after DB check + log |
+| Internal photo (private) | JPG/PNG/WebP by content, ≤ 8 MB, re-encoded 600 px square WebP without metadata, old file removed |
+| Website media (public) | JPG/PNG/WebP by content (SVG impossible), ≤ 12 MB, re-encoded WebP ≤ 2000 px ≤ 3 MB, alt text mandatory |
+
+### 25.6 Decisions and deferrals (documented, not silent)
+- **Location-specific admin scoping** (an admin restricted to one location) is not implemented: it would require location filters in every RLS policy and is an owner decision; staff access follows their assigned locations (appointments, shifts). With one location there is no effect.
+- **Overnight shifts in plans**: not supported on purpose — opening hours and appointments cannot cross midnight (DB constraints since Step 2/6); attendance stamps may still cross midnight (Step 8).
+- **Navigation editing** stays in code (route structure protected, CMS §3).
+- **Realtime / Web Push**: unchanged (60-s polling, deferred; §24.4, §24.8).
+- **Online slot booking** stays off; durations can now be maintained but none were invented.
+- **Dependency review (2026-12-05)**: new advisory GHSA-c6wh-w8c3-cv3g (`glob` ≤ 14.0.5, moderate) via `exceljs → archiver / unzipper → glob/rimraf`. Evidence: exceljs only uses `archiver.append()` (no `glob()`/`directory()`); rimraf/fstream belong to the XLSX *reading* path (unzipper), which the app never uses; no user-controlled glob patterns or working directories. The fix exists only in glob 14.0.6+ (breaking for the glob-7 consumers) → no forced override; re-check with C17. `sharp` adds no advisory.
+
+### 25.7 Free-tier resource estimate (Step 11 additions)
+| Resource | Estimate | Limit |
+| --- | --- | --- |
+| Database size | settings/catalogue/CMS documents: < 2 MB even after hundreds of versions (each page ≈ 5–20 KB JSON) | 500 MB (Free) |
+| Storage | website media ≈ 150–400 KB per WebP image (50 images ≈ 20 MB); HR documents ≈ 0.2–2 MB each (5–25 employees ≈ 20–150 MB over years); photos ≈ 30 KB | 1 GB (Free) — overview in Website → Medien |
+| Egress | public images are cached by browsers (1-year cache header); pages are served from the Vercel cache; DB reads for the website ≈ 11 small queries per cache refresh (≤ 1 per hour or per change) | 5 GB (Free) |
+| Vercel functions | admin actions only on demand; reports/exports generated on demand; public pages from the cache | included in the existing plan |
+| Image optimisation | not used for uploaded media (pre-optimised, `unoptimized`) | — |
+
+### 25.8 Backup / restore and development environment
+See `docs/BACKUP_RESTORE.md` (zero-cost strategy: schema, data, Auth, Storage; restore drill **not yet performed** → production readiness is **not** claimed).
+
+### 25.9 Execution record
+| # | Action | Result |
+| --- | --- | --- |
+| 1 | No real data | 0 users, customers, appointments, storage objects |
+| 2 | Dry run (migration + rollback in one rolled-back transaction) | OK after two findings: `position` as output column name; storage buckets cannot be deleted by SQL (rollback documents the manual step) |
+| 3 | Trial: migration + test 0011 | 119/119 after fixes (job applications use `received_at`; appointment status `requested`; direct table checks run as `authenticated`) |
+| 4 | Trial: all suites 0001–0011 | 906/906 (older allow-lists scoped; consent behaviour kept: publishing without consent stays an error) |
+| 5 | Rollback rehearsal with schema snapshot | identical to the Step-10 schema |
+| 6 | `db push`; suites on the applied DB | **906/906** |
+| 7 | Revalidation experiment (production build, consistent OS clock, temporary local route deleted afterwards) | service hidden in the DB → page unchanged until revalidation; after `revalidateTag('content', { expire: 0 })` (and also `revalidatePath`) the price list was updated on the **first** request. Under the E2E test clock the same check cannot be measured (Next mixes the corrected Date with OS timestamps; the dev PC's OS clock is VPN-skewed) → the E2E checks the data side strictly and reports page freshness as information only |
+| 8 | E2E | **369/369** incl. Step-11 flows (settings, roles/overrides incl. "sensitive grant ineffective without MFA", breaks + conflict, documents/photo/team consent, reports + exports, catalogue publication, CMS drafts/preview/XSS/unsafe links/legal confirmation/publication/rollback, media upload/usage/deletion, live pages without demo data); clean-up verified independently (0 users, employees, appointments, notifications, CMS rows, media, storage objects; catalogue/hours/settings unchanged). One interrupted run (session end) left test rows that were removed with the documented clean-up SQL before the final run |
+
+### 25.10 Proposed Step 12 — Production launch
+See the Step-11 report and `docs/REMAINING_WORK.md` §8.

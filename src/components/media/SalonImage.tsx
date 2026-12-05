@@ -49,6 +49,8 @@ export function SalonImage({
         src={image.src}
         alt={image.alt}
         fill
+        // uploaded media are already optimised WebP files in Supabase Storage: no image-optimisation quota
+        unoptimized={image.src.startsWith("http")}
         sizes={sizes}
         loading={eager || preload ? "eager" : "lazy"}
         fetchPriority={eager ? "high" : "auto"}

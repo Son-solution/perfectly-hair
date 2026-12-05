@@ -6,7 +6,7 @@ import { DEMO, DEMO_STAFF_ID, getEmployee, getOwnPayroll, listAttendanceForEmplo
 import { MyCompensationLive } from "@/components/dashboard/payroll/MyCompensationLive";
 import { authEnabled } from "@/features/auth/config";
 import { getAuthContext } from "@/features/auth/session";
-import { getMySummaries } from "@/features/payroll/repository";
+import { getMyHistory, getMySummaries } from "@/features/payroll/repository";
 
 /** Real data (Supabase Auth): own released summaries only. */
 async function LiveCompensation() {
@@ -15,11 +15,11 @@ async function LiveCompensation() {
   if (!access?.employeeId || !access.permissions.includes("payroll.view_own")) {
     return <PageHeader title="Vergütung" description="Diese Ansicht ist für dich nicht freigeschaltet." />;
   }
-  const summaries = await getMySummaries();
+  const [summaries, history] = await Promise.all([getMySummaries(), getMyHistory()]);
   return (
     <>
       <PageHeader eyebrow="Mein Bereich · vertraulich" title="Meine Vergütung" description="Freigegebene Übersichten deiner Abrechnungsvorbereitung – nur deine eigenen Werte." />
-      <MyCompensationLive summaries={summaries} employeeId={access.employeeId} />
+      <MyCompensationLive summaries={summaries} employeeId={access.employeeId} history={history} />
     </>
   );
 }

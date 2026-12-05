@@ -107,3 +107,15 @@ export async function getMySummaries(): Promise<MySummary[]> {
     deductionsCents: n(r.deductions_cents), releasedAt: s(r.released_at), items: (r.items as MySummary["items"]) ?? [],
   }));
 }
+
+/** Own released versions incl. corrected (superseded) ones – never notes, never other employees. */
+export type MyHistoryRow = { id: string; month: string; version: number; superseded: boolean; supersededAt: string | null; releasedAt: string | null; payableSec: number; preliminaryGrossCents: number };
+export async function getMyHistory(): Promise<MyHistoryRow[]> {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.rpc("my_payroll_history");
+  if (error) throw new Error("Verlauf konnte nicht geladen werden.");
+  return ((data ?? []) as Row[]).map((r) => ({
+    id: r.id as string, month: r.month as string, version: n(r.version), superseded: r.superseded === true, supersededAt: s(r.superseded_at),
+    releasedAt: s(r.released_at), payableSec: n(r.payable_sec), preliminaryGrossCents: n(r.preliminary_gross_cents),
+  }));
+}
