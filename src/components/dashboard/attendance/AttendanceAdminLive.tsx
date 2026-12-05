@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ConfirmDialog, Dialog, Tabs } from "@/components/dashboard/interactive";
 import { Badge, Card, EmptyState, Field, Stat, Table, Td, Th, btn, inputCls, textareaCls } from "@/components/dashboard/ui";
 import { useApi } from "@/components/dashboard/personal/useApi";
@@ -64,8 +64,14 @@ export function AttendanceAdminLive(p: Props) {
 }
 
 function TodayTab({ board, href }: { board: BoardRow[]; href: (o: Record<string, string | undefined>) => string }) {
+  const router = useRouter();
+  // live board: refresh from the server every 60 s while visible (no background polling, no subscription)
+  useEffect(() => {
+    const id = window.setInterval(() => { if (!document.hidden && navigator.onLine) router.refresh(); }, 60_000);
+    return () => window.clearInterval(id);
+  }, [router]);
   return (
-    <Card title="Anwesenheit heute" description="Live aus der Datenbank (Serverzeit). Aktualisiert beim Neuladen." padded={false}>
+    <Card title="Anwesenheit heute" description="Aus der Datenbank (Serverzeit), aktualisiert sich jede Minute, solange die Seite sichtbar ist." padded={false}>
       {board.length === 0 ? <div className="p-5"><EmptyState title="Keine aktiven Mitarbeiter" /></div> : (
         <Table label="Anwesenheit">
           <thead><tr><Th>Mitarbeiter</Th><Th>Status</Th><Th>Seit</Th><Th>Schicht</Th><Th>Ist heute</Th><Th>Hinweise</Th></tr></thead>

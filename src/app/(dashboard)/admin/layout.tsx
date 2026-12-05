@@ -41,28 +41,14 @@ async function AdminFrame({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Real data (RLS decides what the signed-in admin may see). */
+/** Real data (RLS decides what the signed-in admin may see). The bell reads the real
+ *  notification table itself (LiveNotificationBell), so only the navigation badges are built here. */
 async function liveFrame(): Promise<{ badges: Record<string, number>; notifications: NotificationItem[] }> {
   const d = await getAdminLiveData(salonToday());
-  const berlin = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-  const local = (iso: string) => berlin.format(new Date(iso)).replace(" ", "T");
   const pendingLeave = d.leave.filter((l) => l.status === "beantragt");
-  const notifications: NotificationItem[] = [
-    ...d.requests.slice(0, 5).map((r): NotificationItem => ({
-      id: `n-${r.id}`, kind: "anfrage", title: `Terminanfrage: ${r.customerName}`,
-      text: [r.services, r.preferredDate ? `Wunsch ${fmtDate(r.preferredDate)} ${r.preferredTime ?? ""}` : null].filter(Boolean).join(" · "),
-      at: local(r.createdAt), href: "/admin/callbacks", read: false,
-    })),
-    ...d.applications.slice(0, 5).map((a): NotificationItem => ({
-      id: `n-${a.id}`, kind: "bewerbung", title: `Neue Bewerbung: ${a.title}`, text: a.name, at: local(a.at), href: `/admin/applications?bewerbung=${a.id}`, read: false,
-    })),
-    ...pendingLeave.slice(0, 5).map((l): NotificationItem => ({
-      id: `n-${l.id}`, kind: "urlaub", title: `Abwesenheitsantrag von ${l.name}`, text: `${fmtDate(l.from)} – ${fmtDate(l.to)}`, at: local(l.at), href: "/admin/leave", read: false,
-    })),
-  ].sort((a, b) => b.at.localeCompare(a.at));
   return {
     badges: { "/admin/callbacks": d.requests.length, "/admin/applications": d.applications.length, "/admin/leave": pendingLeave.length, "/admin/attendance": d.openCorrections },
-    notifications,
+    notifications: [],
   };
 }
 

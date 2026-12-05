@@ -3,7 +3,7 @@
 Living list. Every feature that was deferred, prepared without UI, or is still running on demo
 data. Ordered by phase; items move to "done" only after implementation + tests.
 
-Last update: 2026-12-05 (after Step 9).
+Last update: 2026-12-05 (after Step 10). Consolidated inventory with dependencies, security, approval and cost per item: docs/REMAINING_WORK.md.
 
 ## A. Final dashboard integration phase (deferred by owner decision 2026-12-04)
 | # | Feature | Prepared in | State |
@@ -15,7 +15,6 @@ Last update: 2026-12-05 (after Step 9).
 | A5 | Multi-location assignment UI, location per shift | Step 5 (`employee_locations`, `location_id` on shifts) | UI uses the home location |
 | A6 | Configuration UI for employment types and absence types | Step 5 | tables + RLS ready |
 | A7 | Warning in the schedule editor when shifts fall outside opening hours | Step 5 | closures/holidays shown in the staff schedule only |
-| A8 | Compensation editing UI (versioned pay model) | Step 5 (`employee_compensation`) | no UI (payroll step) |
 | A9 | Settings UI for salon data, hours, exceptions, holidays, booking/walk-in rules, booking mode switch | Step 2 tables | Settings page still demo (read-only from content files) |
 | A10 | Services & prices editor saving to the database | Step 3 tables | editor validates only, saves nothing |
 | A11 | Website reads business data, hours, services, prices from the database (content repository switch) | Steps 2–3 | website still reads `src/content/data/*` |
@@ -23,9 +22,8 @@ Last update: 2026-12-05 (after Step 9).
 | A16 | Positioned breaks (start time) so appointments can be checked against breaks | Step 5/6 | breaks are minutes only |
 | A17 | Service durations per audience maintained in the catalogue (needed for online slot booking) | Step 3 | all NULL, admin enters duration on confirmation |
 | A18 | Interview calendar invitation / several interviews per application | Step 7 | one interview (date, time, note) |
-| A19 | Overview cards for attendance, revenue and reports on real data | Step 7 (placeholders) | Steps 8–9 |
-| A21 | XLSX/PDF exports (exceljs, pdf-lib — MIT, free) for attendance and later payroll | Step 8 | CSV available |
-| A22 | Realtime refresh of the attendance board | Step 8 | refresh on reload |
+| A19 | Revenue card and reports page on real data | Step 7 (placeholders) | attendance card done (Step 8); revenue needs a POS; reports page demo |
+| A21 | XLSX/PDF directly on the attendance page | Step 8 | attendance CSV + XLSX/PDF via the payroll export (`art=zeiten`) |
 | A23 | Overnight shifts in the schedule (Step 5) | Step 8 | stamps may cross midnight; plans may not |
 | A24 | JArbSchG weekly checks (40 h, 5-day week) automated | Step 8 | manual review |
 | A25 | Payroll: staff access to superseded (older) released versions | Step 9 | current version only |
@@ -35,7 +33,6 @@ Last update: 2026-12-05 (after Step 9).
 ## B. Later implementation steps (planned)
 | # | Feature | Step |
 | --- | --- | --- |
-| B3 | Notifications (in-app, Realtime), e-mail outbox (Resend), internal messaging, announcements | 10 |
 | B4 | CMS (pages, sections, media, gallery, navigation) | 11 |
 | B5 | Retention policies, legal holds, report-only → enforced deletion after approval | 12 |
 | B7 | PDF/Excel reports | 9/12 |
@@ -58,11 +55,16 @@ Last update: 2026-12-05 (after Step 9).
 | C14 | Supabase Free pauses after 7 days without activity and has no automatic backups: keep-alive (regular use / weekly request) + manual backup exports |
 | C15 | Attendance owner/legal decisions: late/early tolerance, salon-closure credit, credit for "Sonstige" absences, averaging assumption (Mon–Sat), retention periods (ArbZG § 16, MiLoG § 17, § 41 EStG), which admins record their own time (`attendance.track_own`) |
 | C16 | Payroll: professional review of the legal assumptions (docs §23.8), verify minimum-wage rates, verify the accountant/DATEV import layout before using the handover file |
-| C17 | Dependency audit: exceljs → uuid@8 moderate finding (not reachable); re-check on upgrades |
+| C17 | Dependencies: uuid finding resolved (override 11.1.1). **cross-spawn (eslint, dev only) pinned to 7.0.6 — re-check 2026-12-13** whether to adopt the fixed 7.1.x (path not used by our scripts) |
+| C18 | Realtime decision: enabling Supabase Realtime requires handing a short-lived token to page JavaScript (cookies are httpOnly). Until decided: efficient polling fallback (docs §24.4) |
+| C19 | E-mail activation (after SMTP approval): sender domain SPF/DKIM, Resend key, cron trigger for `/api/cron/email`, owner approval in the dashboard; verify current free limits |
+| C20 | Web Push deferred (docs §24.8) — with the PWA step |
+| C21 | Retention periods for messages, notifications and announcements (owner/legal decision; report-only today) |
 | C12 | Recruitment owner decisions: retention period after rejection (proposal 6 months), talent-pool duration, unsolicited applications yes/no, who gets `applications.manage` |
 
 ## Done
-- Steps 1–8 (see docs/PHASE_5B_ARCHITECTURE.md §14–22).
+- Steps 1–10 (see docs/PHASE_5B_ARCHITECTURE.md §14–24).
 - Former B1 (attendance) — Step 8.
 - Former B2 (payroll preparation), B7 partially (PDF/Excel exports for payroll and attendance via exceljs/pdf-lib) — Step 9.
+- Step 10: former B3 (notifications, messaging, announcements, e-mail outbox prepared), A22 (attendance board auto-refresh), A8 (compensation editing — Step 9), uuid advisory.
 - Former A12 (request inbox), A13 (overview tiles), A15 (staff decision toggles), B6 (job applications) — Step 7.

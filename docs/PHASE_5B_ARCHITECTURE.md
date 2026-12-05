@@ -2186,3 +2186,133 @@ The warnings never change recorded times, and breaks that were not taken are nev
 - Internal messages / announcements (admin → all or to selected employees), read receipts, no attachments in v1 (Storage budget), retention report.
 - E-mail delivery prepared through an outbox table; **sending only after SMTP approval** (Resend free plan: 3,000/month, 100/day, commercial use allowed) — until then in-app only.
 - Optional browser push (Web Push, VAPID, free) as opt-in; quiet hours; no customer messaging without consent.
+
+---
+
+## 24. Step 10 — Notifications, internal messaging, announcements, e-mail outbox (APPLIED 2026-12-05)
+
+### 24.1 Files
+| Area | Files |
+| --- | --- |
+| Database | migration `20261205100000_communication` (+ `pg_cron`, one daily job), rollback, test `0010_communication.test.sql` (78) |
+| API | `/api/kommunikation/[aktion]` (liste, gelesen, einstellung, starten, senden, verlauf, gespraech-gelesen, archivieren, suche, ankuendigung-speichern/-veroeffentlichen/-archivieren/-empfaenger/-gelesen, kommunikation-einstellungen), `/api/kommunikation/status` (sync), `/api/cron/email` (prepared worker, inactive) |
+| UI | `src/features/communication/{types,repository,email-templates}.ts`; `src/components/dashboard/communication/{useNotificationSync,LiveNotificationBell,CommunicationLive,CommunicationPage,MyAnnouncements}.tsx`; pages `/admin/nachrichten`, `/staff/nachrichten`, `/staff/ankuendigungen`; real bell in the header (live mode), navigation entries; attendance board refreshes every 60 s while visible |
+| Dependencies | `uuid` advisory **resolved** (npm override `exceljs → uuid@11.1.1`, CJS build, exceljs `v4()` path verified, `npm audit --omit=dev`: 0). Dev-only `cross-spawn` advisory (eslint): fix 7.1.2 is 6 days old → pinned to 7.0.6 via override after verifying the vulnerable code path (`--inspect-config`/`--env-info` spawning) is not used by our scripts; **re-check on 2026-12-13** |
+
+### 24.2 Data model
+| Table | Purpose |
+| --- | --- |
+| `notifications` | per user: idempotency key (unique user + event), category, priority, short title/body (no amounts, message text, CV/health data), internal link (validated `^/(admin|staff)…`), `required_permission` (re-checked on read), read state |
+| `notification_preferences` | per user and category: in-app / e-mail (high priority always arrives in-app) |
+| `communication_settings` | staff-to-staff messages (off), retention months for messages/notifications (NULL = not decided) |
+| `conversations` / `conversation_members` / `messages` | direct conversations of exactly two users (unique pair), membership + last read + archive, plain-text messages ≤ 4,000 characters |
+| `announcements` / `announcement_recipients` | draft/published/archived, audience all/selected/location, publication and expiry, acknowledgement required; recipients fixed at publication; read and acknowledged stored separately |
+| `email_settings` / `email_outbox` | disabled; enabling needs owner + approval + sender address; outbox with idempotency key, status, attempts, backoff, quotas |
+
+### 24.3 Notification rules
+- **Delivery (`private.notify`):**
+  - idempotent (`ON CONFLICT DO NOTHING`);
+  - only to active accounts that hold the required permission **at delivery**;
+  - never to the actor of the action;
+  - muted categories are skipped (except high priority);
+  - e-mail is queued only while e-mail is enabled **and** the user opted in.
+- **Reading:** RLS re-checks the active account and the permission, so a notification disappears once the right is revoked. Admins need MFA to see admin notifications.
+- **Sources:**
+  | Module | Event → recipients |
+  | --- | --- |
+  | Appointments (Step 6 events) | new request → `appointments.manage` (location-filtered); assignment → the employee; confirmed/rejected/rescheduled/cancelled → the assigned employee + managers (covers staff accepting/declining) |
+  | Staff | invitation accepted / account activated → `employees.manage`; role change → the user; schedule change → the employee |
+  | Leave | new request → `leave.manage`; approved/rejected/cancelled → the employee |
+  | Attendance | correction requested → `attendance.correct`; decision → the employee; overtime approved → the employee; month closed → the employee; **missing check-out** (daily job) → the employee (high) + `attendance.view_all` |
+  | Recruitment | new application / status change → `applications.manage`; interview planned → `applications.manage` |
+  | Payroll | submitted / approved → `payroll.manage`; released → the employee (link to `/staff/compensation`, **no amounts**); reopened time account with payroll → `payroll.manage` (high) |
+  | Messages / announcements | new message → the other member (title only, no content); published announcement → recipients (high if acknowledgement required) |
+- **Daily job:** one `pg_cron` job (22:30 UTC) for missing check-outs and stale e-mails. No polling, no heartbeat.
+
+### 24.4 Real-time updates — decision and fallback ⚖
+- **Blocker:** the browser cannot use Supabase Realtime without the user's access token in page JavaScript. The session cookies are deliberately `httpOnly` (Step 4) so XSS cannot steal them, and exposing the token would weaken that protection (forbidden: "Do not weaken security"). Realtime is therefore **prepared as an option, not enabled**.
+- **Implemented instead (efficient fallback, the database stays authoritative):**
+  - **one** sync per browser (`useNotificationSync`), shared by all tabs via `BroadcastChannel`;
+  - one lightweight call (`/api/kommunikation/status` → `notification_status()`: unread notifications, unread messages, open acknowledgements, latest id) every **60 s**, only while a tab is **visible and online**;
+  - immediate resync on focus, visibility and reconnect (throttled to 10 s);
+  - exponential backoff on errors (up to 5 min);
+  - an open conversation refreshes every 20 s while visible;
+  - the attendance board refreshes every 60 s while visible;
+  - lists load on demand (bell opened, page visited);
+  - one global sync, no subscription per component.
+- **Option to enable Realtime later** (owner/security decision):
+  - add `notifications` (and optionally `attendance_sessions`) to the `supabase_realtime` publication, with private channels under RLS;
+  - hand a short-lived token to the client with a strict CSP;
+  - keep the polling fallback.
+- **Estimated usage, fallback** (assumption: each person has the dashboard visible ~6 h/day, 26 working days):
+  | Salon | Status calls/day | Per month | DB queries/month (≈3 per call incl. session check) |
+  | --- | --- | --- | --- |
+  | 5 employees + 1 admin | 6 × 360 = 2,160 | ≈ 56,000 | ≈ 170,000 |
+  | 10 + 2 | 12 × 360 = 4,320 | ≈ 112,000 | ≈ 340,000 |
+  | 25 + 3 | 28 × 360 = 10,080 | ≈ 262,000 | ≈ 790,000 |
+
+  Vercel function invocations stay within the included amount of the existing paid plan (check the plan's dashboard), with responses of a few hundred bytes. Supabase Free has no query-count quota, only compute (shared) and 5 GB egress: ≈ 0.3 KB × 262,000 ≈ 80 MB/month at 25 employees.
+- **Estimated usage if Realtime were enabled:**
+  - connections: 6 / 12 / 28 concurrent (Free: 200);
+  - messages: only for real events, ≈ 20–200/day → < 10,000/month (Free: 2 million).
+  Within the free quotas, but this needs the token decision.
+
+### 24.5 Messaging
+- **Rules:**
+  - admin ↔ anyone; staff → admins;
+  - staff ↔ staff only if `staff_to_staff_messages` is on;
+  - the rule is re-checked on every send, so switching it off also stops existing staff conversations.
+- **Sender and membership:** only from the database session (`send_message`, `start_conversation`). No direct writes; a forged sender or membership is impossible (tests M7, M10, M11; E2E).
+- **Content and limits:**
+  - plain text up to 4,000 characters, rendered by React as escaped text with preserved line breaks, never as HTML (E2E: `<script>`/`onerror` not rendered);
+  - rate limit 20 messages/minute;
+  - no attachments, voice or video.
+- **Features:** read receipts (other side's last read), unread counters, search (own conversations only), archive.
+- **Deactivated accounts:** see nothing (old token) and receive nothing new.
+
+### 24.6 Announcements
+- Created and published by `settings.manage` (+MFA). Recipients are fixed at publication (all active / selected / location), and nothing can be changed after publishing.
+- Optional acknowledgement: reading ≠ acknowledging. The admin overview shows read/acknowledged per person; staff see only their own row.
+
+### 24.7 E-mail (prepared, disabled)
+- **While disabled nothing is queued** (no stale backlog). Stale pending e-mails (> 48 h) are cancelled by the daily job, and stuck "processing" rows are re-queued after 15 min.
+- **Enabling** needs the owner (super admin): approval timestamp + sender address (DB constraint), then `RESEND_API_KEY`/`EMAIL_FROM` and a cron trigger for `/api/cron/email` (not configured).
+- **Worker** (secret key only for `claim_email_batch` / `complete_email`):
+  - `FOR UPDATE SKIP LOCKED`;
+  - daily/monthly quota from the settings (Resend free plan: 100/day, 3,000/month);
+  - retries with backoff 2/4/8/16 min, at most 5 attempts, then `failed`;
+  - provider idempotency key = outbox id.
+- **Templates (German):** only the title + a secure link into the app.
+- **Separation:** Supabase Auth e-mails (invitation, password) stay separate. No marketing e-mails.
+
+### 24.8 Web Push — feasibility (deferred)
+- **Technically possible for free:** Web Push with VAPID keys and the `web-push` library (MIT), a service worker, subscriptions stored per user, payload = generic text ("Neue Benachrichtigung") and no content on the lock screen.
+- **Limitations:**
+  - iOS/iPadOS only for web apps added to the home screen (16.4+);
+  - Android Chrome works;
+  - subscriptions expire and must be cleaned up;
+  - every push = one serverless execution;
+  - VAPID keys must be kept secret.
+- **Decision:** deferred to the PWA step together with offline/installation topics, so it can be maintained properly. Nothing implemented.
+
+### 24.9 Retention (report-only) ⚖
+Message and notification retention periods are configurable (`communication_settings`, NULL = not decided). **Nothing is deleted automatically**; the deletion job is Step 12. Announcements and acknowledgements can be evidence of instructions given to employees (e.g. hygiene/occupational safety), so their retention is an owner/legal decision.
+
+### 24.10 Execution record
+| # | Action | Result |
+| --- | --- | --- |
+| 1 | No real data | 0 users, employees, notifications, conversations |
+| 2 | Dry run + rollback rehearsal (incl. enabling/removing `pg_cron`) | OK after one finding (`profiles.display_name` does not exist → employee names) |
+| 3 | Own review before the trial | RLS recursion in the membership policies avoided (SECURITY DEFINER membership check) |
+| 4 | Trial: migration + all suites 0001–0010 | 787/787 (test fixes only: service_role cannot read tables → ids via the owner; a volatile call in a WHERE clause; silent RLS refusal; claims of a deleted user; cumulative lists scoped; `$$` replacement pitfall repaired) |
+| 5 | `db push`; suites on the applied DB | **787/787** |
+| 6 | E2E | 304/304 incl. Step-10 flows; clean-up verified independently (0 notifications, conversations, messages, announcements, outbox rows) |
+
+### 24.11 Proposed Step 11 — Complete dashboard integration & administrative configuration
+See the consolidated inventory in `docs/REMAINING_WORK.md`. Proposal for Step 11 (all free):
+- Settings page on real data: salon data, opening hours/exceptions/holidays, booking and walk-in rules, booking mode, privacy versions, staff decision toggles (A9, A15).
+- Services & prices editor saving to the database incl. **service durations per audience** (A10, A17) and the website reading business data/services from the database (A11).
+- Per-user permission management UI (A1); employee documents/photos upload (A2, A3); team profiles with consent (A4); employment/absence type configuration (A6); multi-location assignment (A5, A14).
+- Positioned breaks in schedules (A16); schedule warnings outside opening hours (A7).
+- Reports page on real data (appointments, attendance, payroll preparation, recruitment) with CSV/XLSX/PDF exports.
+- Removal of the remaining demo data paths from the live mode (demo stays only for the protected client demo).

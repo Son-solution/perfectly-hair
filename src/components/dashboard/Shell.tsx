@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { cn } from "@/lib/utils";
 import { NotificationCenter, type NotificationItem } from "./NotificationCenter";
+import { LiveNotificationBell } from "./communication/LiveNotificationBell";
 import { Avatar } from "./ui";
 
 /* ------------------------------------------------------------------ icons (stroke, currentColor) */
@@ -56,6 +57,7 @@ const ADMIN_NAV: { group: string; items: NavItem[] }[] = [
     { href: "/admin/attendance", label: "Zeiterfassung", icon: "clock" },
     { href: "/admin/leave", label: "Abwesenheiten", icon: "leave" },
     { href: "/admin/payroll", label: "Lohnvorbereitung", icon: "wallet" },
+    { href: "/admin/nachrichten", label: "Nachrichten", icon: "bell" },
   ] },
   { group: "Auswertung", items: [
     { href: "/admin/reports", label: "Berichte & Statistiken", icon: "chart" },
@@ -75,6 +77,8 @@ const STAFF_NAV: NavItem[] = [
   { href: "/staff/schedule", label: "Dienstplan", icon: "schedule" },
   { href: "/staff/leave", label: "Urlaub", icon: "leave" },
   { href: "/staff/compensation", label: "Vergütung", icon: "wallet" },
+  { href: "/staff/nachrichten", label: "Nachrichten", icon: "bell" },
+  { href: "/staff/ankuendigungen", label: "Ankündigungen", icon: "inbox" },
 ];
 
 function readPref(key: string, fallback: string) {
@@ -208,7 +212,7 @@ export function DashboardShell({
             <Icon name="menu" />
           </button>
           <span className="hidden rounded-full border border-dashed border-dash-muted px-2.5 py-0.5 text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-dash-muted sm:inline">
-            {demo ? "Kundenvorschau · Demodaten" : auth ? "Angemeldet · Demodaten" : "Lokale Vorschau · keine Anmeldung"}
+            {demo ? "Kundenvorschau · Demodaten" : auth ? "Angemeldet" : "Lokale Vorschau · keine Anmeldung"}
           </span>
           <div className="ml-auto flex items-center gap-1 md:gap-2">
             {area === "admin" && (
@@ -216,7 +220,7 @@ export function DashboardShell({
                 <Icon name="plus" /><span className="hidden sm:inline">Neuer Termin</span>
               </Link>
             )}
-            {notifications && <NotificationCenter items={notifications} />}
+            {auth ? <LiveNotificationBell area={area} /> : notifications && <NotificationCenter items={notifications} />}
             <Link
               href={area === "admin" ? "/staff" : "/admin"}
               className="hidden rounded-md px-3 py-2 text-xs text-dash-muted hover:bg-dash-subtle hover:text-dash-text md:inline-flex"

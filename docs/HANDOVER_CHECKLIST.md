@@ -1,7 +1,7 @@
 # Handover checklist — open items before delivery
 
 Living list of everything that must be done before the project is handed to the salon.
-Update it whenever an item is completed or a new gap appears. Last update: 2026-12-05 (after Phase 5B Step 9).
+Update it whenever an item is completed or a new gap appears. Last update: 2026-12-05 (after Phase 5B Step 10).
 
 ## A. Needed from the owner
 - [ ] Impressum data: owner name, e-mail, USt-IdNr. or Kleinunternehmer status, Handwerkskammer, Betriebsnummer
@@ -20,6 +20,9 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 - [ ] Real job vacancies (title, description, requirements, type, deadline) — none are invented
 - [ ] Who besides the owner may see applications (`applications.manage`)?
 - [ ] Attendance rules: tolerance for late arrival / early departure, credit for salon closures and "Sonstige" absences, which admins/managers record their own time
+- [ ] Communication: may employees write to each other? Retention of messages/notifications/announcements; who publishes announcements (`settings.manage`)
+- [ ] Decision on real-time updates (Supabase Realtime needs a short-lived token in the browser) — until then polling every 60 s
+- [ ] E-mail notifications: only after SMTP/Resend approval (sender domain, SPF/DKIM)
 - [ ] Compensation agreements per employee from the employment contracts (hourly/fixed, overtime rate only if agreed)
 - [ ] Payroll: who prepares and who approves (two persons recommended; single-admin mode only if there is no second person)
 - [ ] Tax advisor: confirm payroll assumptions (docs §23.8) and the import layout of the handover file; verify minimum-wage rates

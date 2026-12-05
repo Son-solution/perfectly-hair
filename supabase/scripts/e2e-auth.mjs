@@ -313,12 +313,13 @@ async function main() {
     (select count(*) from storage.objects where bucket_id = 'applications')::int cv,
     (select count(*) from public.attendance_sessions)::int att,
     (select count(*) from public.payroll_records)::int pay,
+    (select count(*) from public.notifications)::int notes, (select count(*) from public.conversations)::int convs,
     (select row_to_json(r)::text from (select dual_approval_required, single_admin_mode, single_admin_reason, hourly_pay_credited from public.payroll_settings) r) ps,
     (select mode::text from public.booking_settings limit 1) mode, (select privacy_notice_version from public.booking_settings limit 1) bpriv,
     (select row_to_json(r)::text from (select unsolicited_enabled, privacy_notice_version, retention_months, keep_on_file_months from public.recruitment_settings) r) rs,
     now()::text started`);
   if (pre[0]?.c !== 0 || pre[0]?.a !== 0) throw new Error("ABORT: customers or appointments exist – this test only runs on an empty database");
-  if (pre[0]?.ja !== 0 || pre[0]?.jv !== 0 || pre[0]?.att !== 0 || pre[0]?.pay !== 0) throw new Error("ABORT: applications, vacancies, attendance or payroll records exist – this test only runs on an empty database");
+  if (pre[0]?.ja !== 0 || pre[0]?.jv !== 0 || pre[0]?.att !== 0 || pre[0]?.pay !== 0 || pre[0]?.notes !== 0 || pre[0]?.convs !== 0) throw new Error("ABORT: applications, vacancies, attendance, payroll, notifications or conversations exist – this test only runs on an empty database");
   // CV files without any application can only be leftovers of an interrupted earlier test run;
   // they are removed by this run through the authorised clean-up (admin session + storage policy).
   runInfo.orphanCvAtStart = pre[0]?.cv ?? 0;
@@ -992,6 +993,64 @@ async function main() {
   const pgPay = await get(sa.jar, `/admin/payroll?monat=${prevMonth.slice(0, 7)}&mitarbeiter=${staffEmp}`);
   check("admin payroll page with real data (overview, detail, legal notice)", pgPay.status === 200 && pgPay.text.includes("Lohnvorbereitung – keine Lohnabrechnung") && pgPay.text.includes("Vorläufiges Bruttoentgelt"), String(pgPay.status));
 
+  // ------------------------------------------------------------------ Step 10
+  section("Step 10: notifications, messages, announcements, e-mail outbox");
+  await assertClock("step 10");
+  const K = (a) => `/api/kommunikation/${a}`;
+  const anonStatus = await get(new Jar(), "/api/kommunikation/status");
+  check("sync endpoint requires a session", anonStatus.status === 401 || anonStatus.status === 403, String(anonStatus.status));
+  const stStatus = await get(st5, "/api/kommunikation/status");
+  check("sync endpoint: counters in one call, never cached", stStatus.status === 200 && typeof stStatus.data?.status?.unread === "number" && /no-store/.test(stStatus.cacheControl), `${stStatus.status} ${stStatus.cacheControl}`);
+  const stList = await post(st5, K("liste"), { json: { limit: 50 } });
+  const stTitles = (stList.data?.items ?? []).map((n) => n.title);
+  check("staff received notifications from earlier steps (assignment, correction, schedule, payroll release)",
+    stList.status === 200 && stTitles.includes("Termin zugewiesen") && stTitles.includes("Korrektur genehmigt") && stTitles.includes("Dienstplan geändert") && stTitles.includes("Vergütungsübersicht verfügbar"),
+    stTitles.slice(0, 12).join(" | "));
+  check("no amounts or personal details in staff notifications", !JSON.stringify(stList.data?.items ?? []).includes("€") && !JSON.stringify(stList.data?.items ?? []).includes("0611"), "");
+  const saList = await post(sa.jar, K("liste"), { json: { limit: 50 } });
+  const saTitles = (saList.data?.items ?? []).map((n) => n.title);
+  check("admin received request, application and correction notifications", saTitles.includes("Neue Terminanfrage") && saTitles.includes("Neue Bewerbung") && saTitles.includes("Korrekturantrag Zeiterfassung"), saTitles.slice(0, 12).join(" | "));
+  const saIds = await sqlRetry(`select array_agg(id)::text ids from public.notifications where user_id = '${ids.sa}' and read_at is null`);
+  const foreignMark = await post(st5, K("gelesen"), { json: { ids: (saIds[0]?.ids ?? "{}").replace(/[{}]/g, "").split(",").filter(Boolean).map(Number).slice(0, 50) } });
+  const saUnread = await sqlRetry(`select count(*)::int n from public.notifications where user_id = '${ids.sa}' and read_at is null`);
+  check("staff cannot mark someone else's notifications as read", foreignMark.status === 200 && foreignMark.data?.count === 0 && saUnread[0]?.n > 0, `${foreignMark.status} ${JSON.stringify(foreignMark.data)} ${JSON.stringify(saUnread)}`);
+  const conv10 = await post(st5, K("starten"), { json: { userId: ids.sa } });
+  check("staff starts a conversation with the salon management", conv10.status === 200 && conv10.data?.conversationId, `${conv10.status} ${conv10.data?.message ?? ""}`);
+  const xss = "<script>alert('x')</script><img src=x onerror=alert(1)> Hallo";
+  const sent = await post(st5, K("senden"), { json: { conversationId: conv10.data?.conversationId, body: xss } });
+  check("message sent", sent.status === 200, `${sent.status} ${sent.data?.message ?? ""}`);
+  const saConv = await post(sa.jar, K("starten"), { json: { userId: ids.admin } });
+  const forged = await post(st5, K("senden"), { json: { conversationId: saConv.data?.conversationId, body: "eingeschleust" } });
+  check("no posting into foreign conversations (403)", saConv.status === 200 && forged.status === 403, `${saConv.status}/${forged.status}`);
+  const foreignThread = await post(st5, K("verlauf"), { json: { conversationId: saConv.data?.conversationId } });
+  check("foreign conversation history returns nothing", foreignThread.status === 200 && Array.isArray(foreignThread.data?.messages) && foreignThread.data.messages.length === 0, JSON.stringify(foreignThread.data).slice(0, 80));
+  const saMsgNote = await sqlRetry(`select count(*)::int n, bool_and(body is null) nobody from public.notifications where user_id = '${ids.sa}' and category = 'nachrichten'`);
+  check("recipient notified without message content", saMsgNote[0]?.n >= 1 && saMsgNote[0]?.nobody === true, JSON.stringify(saMsgNote));
+  const pgThread = await get(sa.jar, `/admin/nachrichten?bereich=nachrichten&gespraech=${conv10.data?.conversationId}`);
+  check("conversation page renders the message as escaped text (no XSS)", pgThread.status === 200 && pgThread.text.includes("Hallo") && !pgThread.text.includes("<script>alert('x')</script>") && !pgThread.text.includes("<img src=x onerror"), String(pgThread.status));
+  const stAnn = await post(st5, K("ankuendigung-speichern"), { json: { title: "X", body: "Y", audience: "alle", selected: [], requiresAck: false } });
+  check("staff cannot create announcements (403)", stAnn.status === 403, String(stAnn.status));
+  const ann = await post(sa.jar, K("ankuendigung-speichern"), { json: { title: `E2E Hygieneregeln ${RUN}`, body: "Bitte lesen und bestätigen.", audience: "alle", selected: [], requiresAck: true } });
+  const pub = await post(sa.jar, K("ankuendigung-veroeffentlichen"), { json: { id: ann.data?.id } });
+  check("announcement published to all active accounts", ann.status === 200 && pub.status === 200 && pub.data?.recipients >= 2, `${ann.status}/${pub.status} ${JSON.stringify(pub.data)}`);
+  const pgAnn = await get(st5, "/staff/ankuendigungen", { ua: UA_MOBILE });
+  check("staff (mobile) see the announcement with acknowledgement request", pgAnn.status === 200 && pgAnn.text.includes(`E2E Hygieneregeln ${RUN}`) && pgAnn.text.includes("bestätigen"), String(pgAnn.status));
+  const ack = await post(st5, K("ankuendigung-gelesen"), { json: { id: ann.data?.id, acknowledge: true } });
+  const st2 = await get(st5, "/api/kommunikation/status");
+  check("explicit acknowledgement recorded", ack.status === 200 && st2.data?.status?.ackPending === 0, `${ack.status} ${JSON.stringify(st2.data)}`);
+  const ackRow = await sqlRetry(`select count(*)::int n from public.announcement_recipients where announcement_id = '${ann.data?.id}' and acknowledged_at is not null`);
+  check("acknowledgement overview has exactly one confirmation", ackRow[0]?.n === 1, JSON.stringify(ackRow));
+  const cron = await post(new Jar(), "/api/cron/email", { json: {} });
+  check("e-mail worker refuses without secret/configuration", cron.status === 401 || cron.status === 503, String(cron.status));
+  const outbox = await sqlRetry(`select count(*)::int n, (select enabled from public.email_settings) enabled from public.email_outbox`);
+  check("e-mail disabled: nothing queued, nothing sent", outbox[0]?.n === 0 && outbox[0]?.enabled === false, JSON.stringify(outbox));
+  const pgMail = await get(sa.jar, "/admin/nachrichten?bereich=email");
+  check("admin e-mail status page (disabled, quotas shown)", pgMail.status === 200 && pgMail.text.includes("Deaktiviert") && pgMail.text.includes("3.000/Monat"), String(pgMail.status));
+  const pgStMsg = await get(st5, "/staff/nachrichten", { ua: UA_MOBILE });
+  check("staff notification centre (mobile)", pgStMsg.status === 200 && pgStMsg.text.includes("Benachrichtigungen"), String(pgStMsg.status));
+  const stAdminTab = await get(st5, "/staff/nachrichten?bereich=email");
+  check("staff never get the admin e-mail area", stAdminTab.status === 200 && !stAdminTab.text.includes("E-Mail-Versand"), String(stAdminTab.status));
+
   // termination closes access, even for previously issued tokens
   const stRefresh5 = st5.session().refresh_token;
   const term = await post(sa.jar, P("beenden"), { json: { id: staffEmp, endDate: "2026-12-31", reason: "E2E Austritt" } });
@@ -1048,6 +1107,9 @@ async function cleanup() {
       delete from public.job_applications where received_at >= ${since} or intake <> 'vollstaendig';
       delete from public.job_vacancies where created_at >= ${since};
       delete from private.cv_access_grants;
+      delete from public.conversations where created_at >= ${since};
+      delete from public.announcements where created_at >= ${since};
+      delete from public.email_outbox where created_at >= ${since};
       ${runInfo.payroll ? `update public.payroll_settings set dual_approval_required = ${runInfo.payroll.dual_approval_required}, single_admin_mode = ${runInfo.payroll.single_admin_mode},
         single_admin_reason = ${q(runInfo.payroll.single_admin_reason)}, hourly_pay_credited = ${runInfo.payroll.hourly_pay_credited}, single_admin_enabled_by = null, single_admin_enabled_at = null;` : ""}
       delete from private.cv_upload_slots;
@@ -1076,7 +1138,9 @@ async function cleanup() {
       (select count(*) from public.attendance_sessions)::int att_sessions, (select count(*) from public.attendance_corrections)::int att_corrections,
       (select count(*) from public.working_time_adjustments)::int wt_adjustments, (select count(*) from public.working_time_accounts)::int wt_accounts,
       (select count(*) from public.payroll_records)::int pay_records, (select count(*) from public.payroll_items)::int pay_items,
-      (select count(*) from public.employee_compensation)::int compensation, (select single_admin_mode from public.payroll_settings) single_admin,
+      (select count(*) from public.employee_compensation)::int compensation,
+      (select count(*) from public.notifications)::int notifications, (select count(*) from public.conversations)::int conversations,
+      (select count(*) from public.messages)::int messages, (select count(*) from public.announcements)::int announcements, (select count(*) from public.email_outbox)::int outbox, (select single_admin_mode from public.payroll_settings) single_admin,
       (select privacy_notice_version from public.recruitment_settings) recruitment_privacy, (select privacy_notice_version from public.booking_settings limit 1) booking_privacy`);
   const l = left[0] ?? {};
   check("clean-up: no auth users, identities, sessions, refresh tokens or MFA factors left",
@@ -1084,6 +1148,8 @@ async function cleanup() {
   check("clean-up: no profiles, employees, invitations, overrides or rate-limit rows left",
     l.profiles === 0 && l.employees === 0 && l.invitations === 0 && l.overrides === 0 && l.rate_limits === 0 && l.storage_objects === 0 && l.leave_requests === 0 && l.schedules === 0
     && l.customers === 0 && l.appointments === 0 && l.notification_events === 0 && (!runInfo.bookingMode || l.booking_mode === runInfo.bookingMode), JSON.stringify(l));
+  check("clean-up: no notifications, conversations, messages, announcements or queued e-mails left",
+    l.notifications === 0 && l.conversations === 0 && l.messages === 0 && l.announcements === 0 && l.outbox === 0, JSON.stringify(l));
   check("clean-up: no payroll records, items or compensation left; approval rules restored",
     l.pay_records === 0 && l.pay_items === 0 && l.compensation === 0 && l.single_admin === (runInfo.payroll?.single_admin_mode ?? false), JSON.stringify(l));
   check("clean-up: no attendance sessions, corrections or working-time records left",

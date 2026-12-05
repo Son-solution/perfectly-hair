@@ -69,7 +69,7 @@ select ok((select count(*) from information_schema.role_table_grants where grant
 
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname in ('public', 'private', 'audit')
-              and ((has_function_privilege('anon', p.oid, 'execute') and p.proname <> 'cv_upload_allowed') or (has_function_privilege('service_role', p.oid, 'execute') and p.proname not in ('auth_rate_limit_hit', 'submit_appointment_request', 'submit_job_application', 'finalize_job_application')))),  -- Step-4 allow-list (0004)
+              and ((has_function_privilege('anon', p.oid, 'execute') and p.proname <> 'cv_upload_allowed') or (has_function_privilege('service_role', p.oid, 'execute') and p.proname not in ('auth_rate_limit_hit', 'submit_appointment_request', 'submit_job_application', 'finalize_job_application', 'claim_email_batch', 'complete_email')))),  -- Step-4 allow-list (0004)
   0::bigint, 'S7 anon and service_role cannot execute any function in public/private/audit');
 
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
