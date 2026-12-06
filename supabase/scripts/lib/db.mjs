@@ -29,29 +29,46 @@ function run(args) {
 }
 
 /**
- * Finds the CLI's JSON result object inside stdout. The CLI may print other text before or after
- * it (e.g. update notices, untrusted-data warnings); each balanced {...} block is tried until one
- * parses to an object with `rows` or `error`. Returns null if none is found.
+ * Finds the CLI's JSON result inside stdout and normalises it to { rows } or { error }.
+ * The Supabase CLI prints two formats for `db query -o json`:
+ *   - in a normal terminal: a raw JSON array of row objects, e.g. [ { "project_ref": "…" } ]
+ *   - when it detects an AI agent (CLAUDECODE / AI_AGENT set): an object
+ *     { "boundary": …, "rows": [ … ], "warning": … }
+ * Other text before or after (e.g. update notices) is ignored: every balanced {...} or [...]
+ * block is tried in order until one is a result. Values are returned exactly as parsed (no
+ * trimming or normalisation). Returns null if no result is found.
  */
 export function extractCliJson(text) {
   const s = String(text ?? "");
-  for (let start = s.indexOf("{"); start >= 0; start = s.indexOf("{", start + 1)) {
-    let depth = 0, inStr = false, esc = false;
-    for (let i = start; i < s.length; i++) {
-      const c = s[i];
-      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
-      if (c === '"') inStr = true;
-      else if (c === "{") depth++;
-      else if (c === "}" && --depth === 0) {
-        try {
-          const o = JSON.parse(s.slice(start, i + 1));
-          if (o && typeof o === "object" && ("rows" in o || "error" in o)) return o;
-        } catch { /* not this block */ }
-        break;
-      }
-    }
+  for (let start = 0; start < s.length; start++) {
+    const open = s[start];
+    if (open !== "{" && open !== "[") continue;
+    const end = balancedEnd(s, start);
+    if (end < 0) continue;
+    let v;
+    try { v = JSON.parse(s.slice(start, end + 1)); } catch { continue; }
+    if (Array.isArray(v) && v.every((r) => r && typeof r === "object" && !Array.isArray(r))) return { rows: v };
+    if (v && typeof v === "object" && !Array.isArray(v) && (Array.isArray(v.rows) || "error" in v)) return v;
   }
   return null;
+}
+
+/** Index of the bracket closing the one at `start` (strings and escapes respected), or -1. */
+function balancedEnd(s, start) {
+  let depth = 0, inStr = false, esc = false;
+  for (let i = start; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    else if (c === "{" || c === "[") depth++;
+    else if ((c === "}" || c === "]") && --depth === 0) return i;
+  }
+  return -1;
 }
 
 /** Single statement; returns rows. readOnly uses the CLI's read-only transaction. */
@@ -60,7 +77,7 @@ export async function sql(query, { readOnly = false, expectRows = false } = {}) 
   const parsed = extractCliJson(r.out);
   if (r.code !== 0 || parsed?.error) throw new Error(`SQL fehlgeschlagen: ${String(parsed?.error?.message || r.err || r.out).slice(0, 300)}`);
   // Queries that must return a result set fail loudly on unexpected CLI output (no silent []).
-  if (expectRows && !Array.isArray(parsed?.rows)) throw new Error(`Unerwartete CLI-Ausgabe (Exit ${r.code}): ${String(r.out || r.err).replace(/s+/g, " ").slice(0, 300)}`);
+  if (expectRows && !Array.isArray(parsed?.rows)) throw new Error(`Unerwartete CLI-Ausgabe (Exit ${r.code}): ${JSON.stringify(String(r.out || r.err).slice(0, 300))}`);
   return Array.isArray(parsed?.rows) ? parsed.rows : [];   // statements without result rows (INSERT, DO) → []
 }
 
