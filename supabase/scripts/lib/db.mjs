@@ -28,12 +28,36 @@ function run(args) {
   });
 }
 
+/**
+ * Finds the CLI's JSON result object inside stdout. The CLI may print other text before or after
+ * it (e.g. update notices, untrusted-data warnings); each balanced {...} block is tried until one
+ * parses to an object with `rows` or `error`. Returns null if none is found.
+ */
+export function extractCliJson(text) {
+  const s = String(text ?? "");
+  for (let start = s.indexOf("{"); start >= 0; start = s.indexOf("{", start + 1)) {
+    let depth = 0, inStr = false, esc = false;
+    for (let i = start; i < s.length; i++) {
+      const c = s[i];
+      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true;
+      else if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) {
+        try {
+          const o = JSON.parse(s.slice(start, i + 1));
+          if (o && typeof o === "object" && ("rows" in o || "error" in o)) return o;
+        } catch { /* not this block */ }
+        break;
+      }
+    }
+  }
+  return null;
+}
+
 /** Single statement; returns rows. readOnly uses the CLI's read-only transaction. */
 export async function sql(query, { readOnly = false, expectRows = false } = {}) {
   const r = await run(["db", "query", "--yes", "-o", "json", ...(readOnly ? ["--read-only"] : []), query]);
-  let parsed = null;
-  const brace = r.out.indexOf("{");
-  if (brace >= 0) { try { parsed = JSON.parse(r.out.slice(brace)); } catch { /* not json */ } }
+  const parsed = extractCliJson(r.out);
   if (r.code !== 0 || parsed?.error) throw new Error(`SQL fehlgeschlagen: ${String(parsed?.error?.message || r.err || r.out).slice(0, 300)}`);
   // Queries that must return a result set fail loudly on unexpected CLI output (no silent []).
   if (expectRows && !Array.isArray(parsed?.rows)) throw new Error(`Unerwartete CLI-Ausgabe (Exit ${r.code}): ${String(r.out || r.err).replace(/s+/g, " ").slice(0, 300)}`);
