@@ -14,7 +14,7 @@ const arg = (n) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.le
 if (process.env.VERCEL || process.env.VERCEL_ENV) { console.error("refused: never on Vercel"); process.exit(3); }
 const urlRef = refFromSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL), dbRef = refFromDbUrl(process.env.SUPABASE_DB_URL);
 if (!urlRef || urlRef !== dbRef || process.env.PH_CONFIRM_TARGET !== urlRef) { console.error("refused: project ids of URL, DB URL and PH_CONFIRM_TARGET must match"); process.exit(3); }
-const marker = await sql("select project_ref from private.environment", { readOnly: true }).catch(() => []);
+const marker = await sql("select project_ref from private.environment", { readOnly: true }).catch((e) => { console.error(`marker check failed: ${String(e.message).slice(0, 200)}`); return []; });
 if (marker[0]?.project_ref !== urlRef) { console.error("refused: environment marker missing or for another project"); process.exit(3); }
 
 if (process.argv.includes("--revoke")) {
