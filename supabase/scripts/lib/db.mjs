@@ -13,7 +13,26 @@ function mask(s) {
   return parts.filter((x) => x && x.length > 3).reduce((acc, x) => acc.split(x).join("***"), String(s ?? ""));
 }
 
-function run(args) {
+/**
+ * Errors raised while ESTABLISHING the connection (before any statement is sent). Retrying them
+ * cannot run a statement twice. The development PC reaches the pooler through a VPN whose path
+ * drops connections intermittently (2026-12-06: ~4 of 11 attempts timed out or were cut).
+ */
+const CONNECT_ERROR = /failed to connect to postgres|failed to connect to `host=|Connection timed out|Connection terminated unexpectedly|connection refused|connection reset|i\/o timeout|no route to host/i;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function run(args, { attempts = 6 } = {}) {
+  let last;
+  for (let i = 1; i <= attempts; i++) {
+    last = await runOnce(args);
+    if (last.code === 0 || !CONNECT_ERROR.test(`${last.err}\n${last.out}`) || i === attempts) return last;
+    process.stderr.write(`Verbindung zur Datenbank fehlgeschlagen (Versuch ${i}/${attempts}) – neuer Versuch …\n`);
+    await sleep(2000 * i);
+  }
+  return last;
+}
+
+function runOnce(args) {
   const CLI = process.env.SUPABASE_CLI_BIN, DB = process.env.SUPABASE_DB_URL;
   if (!CLI || !DB) return Promise.reject(new Error("SUPABASE_CLI_BIN und SUPABASE_DB_URL müssen gesetzt sein."));
   return new Promise((resolve, reject) => {
