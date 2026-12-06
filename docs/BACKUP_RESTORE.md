@@ -56,3 +56,39 @@ required; not created yet.** Backup data is restored only there, never into a de
 - Production protection: a database environment marker (`production`) makes every destructive
   test, clean-up script and migration trial refuse to run against production (REMAINING_WORK §8.1).
 - Excluded: local Docker (owner decision), Supabase branching (paid).
+
+## 7. Execution plan for the rehearsal (Step 12.7, prepared 2026-12-06 — nothing executed yet)
+
+### 7.1 Tools (free)
+- `supabase db dump` needs Docker (excluded) and `pg_dump`/`psql` are not installed. Proposal:
+  the **official PostgreSQL 17 client binaries as a ZIP** (no installer, no Windows service), unpacked
+  in a tools folder **outside** the repository; version 17 matches the server (Postgres 17).
+  Needs the owner's approval for the download.
+- Encryption: 7-Zip (AES-256, free) — already installed or downloaded with approval.
+- Storage files: today 0 files in all buckets. Once files exist, they are exported with the Supabase
+  CLI storage copy or the dashboard (decision at that time; never by giving the secret key to other
+  devices).
+
+### 7.2 What is backed up
+| Part | Export |
+| --- | --- |
+| schema | `pg_dump --schema-only` of `public`, `private`, `audit` (plus the migrations in Git as source of truth) |
+| data | `pg_dump --data-only` of `public`, `private`, `audit` — **excluding** the table data of `private.environment` and `private.test_run_authorizations` (the restore target gets its own marker) |
+| Auth | `pg_dump --data-only` of `auth.users`, `auth.identities`, `auth.mfa_factors` (today 0 rows; after the first super admin exists this proves that password hashes and TOTP factors survive) |
+| manifest | row counts per table + schema snapshot (`supabase/scripts/sql/schema-snapshot.sql`) of the source, written next to the dump |
+
+### 7.3 Sequence and responsibilities
+| # | Step | Who | Approval |
+| --- | --- | --- | --- |
+| 1 | Download + unpack PostgreSQL 17 client ZIP (outside the repo) | Claude | ✔ owner |
+| 2 | Scripts in the repo: `backup-export.mjs` (read-only on production: checks the marker = production, writes dump + manifest into a folder outside the repo), `restore-verify.mjs` (works only on a database whose marker is `restore`; imports, then compares counts + schema snapshot with the manifest) — committed after review | Claude | ✔ owner (code change) |
+| 3 | Backup export of production (read-only) + encryption with a password only the owner knows; the owner keeps the encrypted archive in the agreed place | Claude runs the export; **owner** enters the encryption password | ✔ owner |
+| 4 | Create ONE temporary Supabase **Free** project (EU region), copy its URL/keys/DB URL into a git-ignored `.env.restore.local` on this PC — never into chat | **Owner** | ✔ owner |
+| 5 | Apply all migrations, write marker `restore` with the temporary project id, import data + Auth, run `restore-verify.mjs` (counts, schema snapshot, sign-in test once an account exists), record duration and result here | Claude | ✔ owner |
+| 6 | Delete the temporary project | **Owner** | – |
+| 7 | Delete `.env.restore.local` and every decrypted dump copy on this PC; keep only the encrypted archive | Claude + owner | – |
+
+Recommendation: run the rehearsal **after the first super admin exists (12.10) and before real
+customer data**, so that the Auth part (password hash + TOTP factor) is really tested, and repeat it
+after the first weeks of real use. Production readiness stays blocked until §7.3 #5 is recorded as
+successful.

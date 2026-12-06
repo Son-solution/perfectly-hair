@@ -1,7 +1,7 @@
 # Handover checklist — open items before delivery
 
 Living list of everything that must be done before the project is handed to the salon.
-Update it whenever an item is completed or a new gap appears. Last update: 2026-12-06 (after Phase 5B Step 12.1).
+Update it whenever an item is completed or a new gap appears. Last update: 2026-12-06 (after Phase 5B Step 12.1 + owner configuration 12.2–12.4).
 
 ## Current status (2026-12-06)
 | Item | State |
@@ -11,11 +11,12 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 | Test protection | destructive tools refuse this database unless the owner explicitly authorises a time-limited window; **no authorisation active** |
 | Last verification | pgTAP 937/937, E2E 370/370, guard unit tests 20/20, build/typecheck/lint green |
 | GitHub / Vercel | nothing pushed or deployed since Phase 5A; local `main` diverges from `origin/main` (merge in Step 12.8, push only with approval) |
-| Not configured yet (by decision) | SMTP/Resend, Turnstile, DNS/domain, Vercel production variables, second Supabase project, key rotation |
+| Configured by the owner (2026-12-06, manually) | Resend domain `perfectly-hair.de` verified; Supabase custom SMTP via Resend, German Auth templates, Site URL + redirect URL, Auth security settings, TOTP MFA; Cloudflare Turnstile production widget; Vercel Production variables `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `SUPABASE_PRODUCTION_PROJECT_REF` (+ Preview); no redeploy |
+| Not done yet (by decision) | `SUPABASE_SECRET_KEY` in Vercel (after key rotation, 12.6); Vercel domain/DNS; backup + restore rehearsal (12.7); final pre-production run + key rotation + closing pre-launch (12.6); merge/push (12.8); deployment; first super admin (12.10); legal review + privacy versions |
 
 ### Next actions
-1. **Owner — Step 12.2:** answer the questions in `docs/OWNER_STEP_12_2.md` (domain/DNS, sender address + Resend approval, Turnstile approval, approval of the temporary restore project, backup place/rhythm, owner e-mail + authenticator, legal reviewer, Impressum data). Never send keys or passwords in chat.
-2. **Claude — after the answers:** prepare the exact configuration checklist for Supabase Auth, Resend, Cloudflare and Vercel (no changes without approval).
+1. **Owner:** remaining Step-12.2 answers (approval of the temporary restore project, backup place/rhythm + encryption password holder, owner e-mail + authenticator for the first super admin, legal reviewer); approve the backup/restore plan (docs/BACKUP_RESTORE.md §7). Never send keys or passwords in chat.
+2. **Claude — after approval:** backup tooling + export + restore rehearsal (12.7), final security review incl. server-side Turnstile hostname validation, then 12.6 / 12.8 preparation (no changes without approval).
 3. Then Steps 12.3–12.11 in `docs/REMAINING_WORK.md` §8; launch gates in `docs/LAUNCH_CHECKLIST.md` (incl. mandatory backup/restore rehearsal and the cache-invalidation check with a correct clock in Step 12.6).
 
 ## A. Needed from the owner

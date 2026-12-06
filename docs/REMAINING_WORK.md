@@ -129,15 +129,26 @@ approval; no additional cost.
 | # | Task | Who | Approval |
 | --- | --- | --- | --- |
 | 12.1 | **Done (2026-12-05)**: marker + guards in all destructive tools (DB + Node), deployment gate, runbook `docs/DEV_ENVIRONMENT.md`, `docs/LAUNCH_CHECKLIST.md` (§26). Open: positive-path verification under an owner-approved authorisation | Claude | ✔ |
-| 12.2 | Decisions: SMTP/Resend, Turnstile, domain, approval for the temporary rehearsal project | **Owner** | – |
-| 12.3 | Supabase Auth settings (site/redirect URLs, sign-up off, password policy, MFA), SMTP via Resend + German templates | **Owner** in Supabase/Resend; Claude prepares texts and exact values | ✔ |
-| 12.4 | Resend domain verification (SPF/DKIM), Cloudflare Turnstile site + keys | **Owner** | ✔ |
+| 12.2 | **Done (owner, 2026-12-06):** decisions taken — domain `perfectly-hair.de`, Resend (free) as SMTP, Cloudflare Turnstile (free). Open from this list: approval of the temporary restore project, backup place/rhythm, owner e-mail for the first super admin, legal reviewer | **Owner** | – |
+| 12.3 | **Done (owner, manually, 2026-12-06):** Supabase custom SMTP via Resend, German Auth e-mail templates, Site URL + redirect URL, Auth security settings, TOTP MFA. To confirm once: templates use the `token_hash` links, redirect allow-list covers `https://perfectly-hair.de/auth/confirm**`, public sign-up off, minimum password length 10 | **Owner** | ✔ |
+| 12.4 | **Done (owner, manually, 2026-12-06):** Resend domain verification for `perfectly-hair.de` (SPF/DKIM), Cloudflare Turnstile production widget. Recommended (free): DMARC record; widget hostnames `perfectly-hair.de` (+ `www` if used) | **Owner** | ✔ |
 | 12.5 | Legal review of Datenschutz/Impressum; texts entered in the CMS, published with confirmation; privacy versions reviewed + activated | **Owner** + professional; Claude assists | ✔ |
 | 12.6 | Final test run on the still-empty production project (owner-approved authorisation) **incl. mandatory public-page cache-invalidation check with a correct clock**, then: rotate DB password + secret key, set `pre_launch = false` (from then on no destructive tool runs against production) | Claude runs tests; **Owner** authorises, rotates keys and closes pre-launch | ✔ |
-| 12.7 | Backup export + **restore rehearsal** on a temporary isolated free project (created by the owner, deleted afterwards); results recorded | Claude (procedure, verification) + **Owner** (create/delete project) | ✔ |
+| 12.7 | Backup export + **restore rehearsal** on a temporary isolated free project — detailed plan in docs/BACKUP_RESTORE.md §7 (tools: PostgreSQL 17 client tools ZIP, free; owner creates/deletes the temporary project) | Claude (scripts, export, restore, verification) + **Owner** (approvals, project, encryption password) | ✔ |
 | 12.8 | Reconcile `main` with `origin/main`, merge client-demo fixes, final build/lint/typecheck | Claude (local); **push only with approval** | ✔ |
-| 12.9 | Vercel production env vars (no test/demo variables), deployment | **Owner** with Claude's checklist | ✔ |
+| 12.9 | Vercel production variables — **partly done (owner, 2026-12-06):** `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` (Production), `SUPABASE_PRODUCTION_PROJECT_REF` (Production + Preview). **Pending:** `SUPABASE_SECRET_KEY` (Production, Sensitive) after the key rotation in 12.6; domain on Vercel + DNS; deployment only with approval (no redeploy so far) | **Owner** with Claude's checklist | ✔ |
 | 12.10 | First super admin (bootstrap), real-device tests, auth test with an unmodified clock (CI) | **Owner** + Claude | ✔ |
 | 12.11 | Real data (employees, invitations, schedules, durations, retention decisions), Search Console/Business Profile, end the client demo | **Owner** | – |
 | later | Future database work: create a free dev project on demand (G3), develop/test there, apply reviewed migrations to production, delete the dev project | Claude + **Owner** (project) | ✔ each time |
 | later | Retention/deletion job after decisions (B5) | Claude | ✔ |
+
+## 9. Final security review before go-live (checklist, code changes only with approval)
+| # | Item | Status |
+| --- | --- | --- |
+| SR1 | **Server-side Turnstile hostname validation:** `verifyTurnstile` accepts a token only if the `siteverify` response has `success = true` **and** `hostname` equals the production host (from `NEXT_PUBLIC_SITE_URL`, optionally `www`); optional `action` per form. Today only `success` is checked; the widget's domain list in Cloudflare is the only hostname restriction | open (small code change + tests) |
+| SR2 | Vercel scopes: production keys only in Production; Preview without production keys (app gate blocks anyway) | owner configured; verify after the first production deployment |
+| SR3 | Supabase Auth: sign-up off, password length ≥ 10, MFA, redirect allow-list only the production domain (+ localhost for development, without wildcards on foreign hosts) | owner configured; confirm |
+| SR4 | Secrets: key rotation (12.6), `SUPABASE_SECRET_KEY` only in Vercel Production (Sensitive) and the local `.env.local`; nothing in Git (scan before every commit) | open (12.6) |
+| SR5 | Dependency re-check (cross-spawn, glob; docs §25.6) | open (C17) |
+| SR6 | Production guard: `pre_launch = false` after the final run; marker verified | open (12.6) |
+| SR7 | Headers/caching: dashboards and APIs `no-store`; public pages contain only published data (anon RLS) | verified in Steps 10–11; re-check on the production deployment |

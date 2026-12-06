@@ -22,20 +22,21 @@ Roadmap and responsibilities: docs/REMAINING_WORK.md §8.
 - [ ] Weekly backup routine agreed (who, where, encryption password in the password manager)
 
 ## C. Authentication and e-mail
-- [ ] **[GATE]** Supabase Auth: site URL + redirect URLs (production domain), public sign-up off, minimum password length 10, leaked-password protection, MFA enabled (docs §18.6)
-- [ ] **[GATE]** SMTP via Resend (free tier) with German templates (`token_hash` links); sender domain verified (SPF/DKIM)
+- [x] **[GATE]** Supabase Auth: site URL + redirect URLs (production domain), Auth security settings, TOTP MFA — configured by the owner 2026-12-06 (confirm once: public sign-up off, minimum password length 10, redirect allow-list covers `https://perfectly-hair.de/auth/confirm**`)
+- [x] **[GATE]** SMTP via Resend (free tier) with German templates; sender domain `perfectly-hair.de` verified — owner 2026-12-06 (confirm once: invite/recovery templates use `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=invite|recovery`)
 - [ ] **[GATE]** First super admin via `supabase/bootstrap/first-super-admin.md` (owner e-mail + authenticator app)
 - [ ] Auth test with an unmodified system clock (CI or another machine)
 
 ## D. Public forms and legal texts
-- [ ] **[GATE]** Cloudflare Turnstile site + keys (production scope)
+- [x] **[GATE]** Cloudflare Turnstile production widget + keys in Vercel (Production) — owner 2026-12-06
+- [ ] **[GATE]** Server-side Turnstile hostname validation (`siteverify` response `hostname` must be the production host) — in the final security review, code change only with approval
 - [ ] **[GATE]** Legal review: Datenschutz (forms, Turnstile, hosting, Supabase, Resend, media) and Impressum; texts entered in the CMS and published with the legal confirmation
 - [ ] **[GATE]** Privacy-notice versions created, marked as reviewed and activated (requests, applications)
 - [ ] Owner decisions entered: durations, cancellation policy (if published), public-holiday opening, retention periods (legal confirmation)
 
 ## E. Vercel and code
 - [ ] **[GATE]** Local `main` reconciled with `origin/main` incl. client-demo fixes; final build, lint, typecheck, unit tests; push only with approval
-- [ ] **[GATE]** Vercel production variables in the **Production** scope only: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `NEXT_PUBLIC_SITE_URL`, Turnstile keys, `SUPABASE_PRODUCTION_PROJECT_REF`; **never** `SUPABASE_DB_URL`, `DEMO_*`, `DASHBOARD_PREVIEW`, `E2E_*`, `AUTH_TEST_LINK_DELIVERY`, `PH_CONFIRM_TARGET` in Vercel
+- [ ] **[GATE]** Vercel production variables in the **Production** scope only — set by the owner 2026-12-06: `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `SUPABASE_PRODUCTION_PROJECT_REF` (also Preview). **Open:** `SUPABASE_SECRET_KEY` (Sensitive) after the key rotation (12.6). **Never** in Vercel: `SUPABASE_DB_URL`, `DEMO_*` (Production), `DASHBOARD_PREVIEW`, `E2E_*`, `AUTH_TEST_LINK_DELIVERY`, `PH_CONFIRM_TARGET`, `SUPABASE_CLI_BIN`. Not needed while business e-mail stays disabled: `RESEND_API_KEY`, `EMAIL_FROM`, `CRON_SECRET`
 - [ ] **[GATE]** Preview scope: no production keys (the app gate blocks them anyway)
 - [ ] Domain + DNS, `NEXT_PUBLIC_SITE_URL`, sitemap/canonical checked
 - [ ] Deployment by the owner after approval
