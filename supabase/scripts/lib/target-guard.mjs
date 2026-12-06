@@ -64,7 +64,7 @@ export async function assertTarget({ tool, mode = "test", sql, env = process.env
   try {
     const rows = await sql(`select environment, project_ref as ref, pre_launch as "preLaunch", private.test_run_status(${mode === "test" ? "true" : "false"}) as status from private.environment`, { readOnly: true });
     if (Array.isArray(rows) && rows.length === 1) marker = rows[0];
-  } catch { marker = null; }
+  } catch (e) { marker = null; console.error(`guard (${tool}): marker query failed: ${String(e?.message ?? e).slice(0, 300)}`); }
   const d = decide({
     supabaseUrl: env.NEXT_PUBLIC_SUPABASE_URL, dbUrl: env.SUPABASE_DB_URL, confirm: env.PH_CONFIRM_TARGET,
     onVercel: !!(env.VERCEL || env.VERCEL_ENV), marker, mode,

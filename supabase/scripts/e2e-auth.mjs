@@ -27,6 +27,7 @@ import { createClient } from "@supabase/supabase-js";
 import ExcelJS from "exceljs";
 import { safeNext } from "../../src/features/auth/redirect.ts";
 import { assertTarget } from "./lib/target-guard.mjs";
+import { sql as sharedSql } from "./lib/db.mjs";
 
 if (!globalThis[Symbol.for("ph.e2e.testClock")]) throw new Error("ABORT: start with --import ./supabase/scripts/test-clock.mjs and E2E_TEST_CLOCK=1");
 const CLOCK_URL = pathToFileURL(join(process.cwd(), "supabase/scripts/test-clock.mjs")).href;
@@ -58,23 +59,9 @@ function check(name, ok, detail = "") {
 const section = (t) => console.log(`\n## ${t}`);
 
 /* ------------------------------------------------------------------ SQL via Supabase CLI (masked) */
-function sql(query) {
-  return new Promise((resolve, reject) => {
-    const env = { ...process.env, SUPABASE_YES: "1" };
-    delete env.SUPABASE_DB_URL; delete env.SUPABASE_SECRET_KEY;
-    const p = spawn(CLI, ["db", "query", "--yes", "-o", "json", query, `--remote=${DB_URL}`], { env });
-    let out = "", err = "";
-    p.stdout.on("data", (d) => (out += d));
-    p.stderr.on("data", (d) => (err += d));
-    p.on("close", (code) => {
-      const u = new URL(DB_URL);
-      const mask = (s) => [DB_URL, u.password, decodeURIComponent(u.password), u.username, u.hostname].filter((x) => x && x.length > 3)
-        .reduce((acc, x) => acc.split(x).join("***"), s);
-      if (code !== 0) return reject(new Error(mask(err || out).slice(0, 400)));
-      try { const j = JSON.parse(out.slice(out.indexOf("{"))); resolve(j.rows ?? j); } catch { resolve([]); }
-    });
-  });
-}
+// Shared helper (lib/db.mjs): masked output, both CLI JSON formats (raw array in a terminal,
+// wrapped object under an AI agent), retries of failed connection attempts only.
+const sql = (query, opts) => sharedSql(query, opts);
 async function sqlRetry(query, tries = 3) {
   for (let i = 1; ; i++) {
     try { return await sql(query); } catch (e) { if (i >= tries || !/connect/i.test(String(e))) throw e; }
