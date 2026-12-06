@@ -29,12 +29,14 @@ function run(args) {
 }
 
 /** Single statement; returns rows. readOnly uses the CLI's read-only transaction. */
-export async function sql(query, { readOnly = false } = {}) {
+export async function sql(query, { readOnly = false, expectRows = false } = {}) {
   const r = await run(["db", "query", "--yes", "-o", "json", ...(readOnly ? ["--read-only"] : []), query]);
   let parsed = null;
   const brace = r.out.indexOf("{");
   if (brace >= 0) { try { parsed = JSON.parse(r.out.slice(brace)); } catch { /* not json */ } }
   if (r.code !== 0 || parsed?.error) throw new Error(`SQL fehlgeschlagen: ${String(parsed?.error?.message || r.err || r.out).slice(0, 300)}`);
+  // Queries that must return a result set fail loudly on unexpected CLI output (no silent []).
+  if (expectRows && !Array.isArray(parsed?.rows)) throw new Error(`Unerwartete CLI-Ausgabe (Exit ${r.code}): ${String(r.out || r.err).replace(/s+/g, " ").slice(0, 300)}`);
   return Array.isArray(parsed?.rows) ? parsed.rows : [];   // statements without result rows (INSERT, DO) → []
 }
 
