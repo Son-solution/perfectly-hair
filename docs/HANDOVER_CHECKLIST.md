@@ -53,7 +53,7 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 
 ## B. Accounts / services (set up by the developer or owner, owned by the salon)
 - [x] Hosting: the owner has a paid Vercel plan (commercial use allowed). Keep usage within the included limits; no plan upgrade
-- [ ] Supabase Free: avoid the 7-day inactivity pause; weekly encrypted manual backups and a **restore drill** before go-live (docs/BACKUP_RESTORE.md)
+- [ ] Supabase Free: avoid the 7-day inactivity pause (regular use by the salon counts). Independent backups + restore drill **deferred by owner decision 2026-12-06** — limitation explained to the client at handover (docs/BACKUP_RESTORE.md)
 - [ ] Production guard active (environment marker = production) and keys rotated before real data; development project only on demand; temporary isolated project for the restore rehearsal — owner approval (docs/REMAINING_WORK.md §8)
 - [ ] CV antivirus: organisational rule "open CVs only on a device with current antivirus" or ClamAV on a salon device (docs §22.13)
 - [ ] Supabase project, region **Frankfurt (eu-central-1)**, owned by the salon or developer, not by the assistant

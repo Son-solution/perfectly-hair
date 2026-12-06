@@ -15,10 +15,10 @@ Roadmap and responsibilities: docs/REMAINING_WORK.md §8.
 - [ ] **[GATE]** Owner sets `pre_launch = false` in the SQL console (from then on no destructive tool can ever run against production): `select set_config('ph.environment_change','confirmed',true); update private.environment set pre_launch = false, note = 'live seit <Datum>';`
 - [ ] Migrations reproducible: a fresh project built from `supabase/migrations` passes all suites (verified at the latest during the restore rehearsal or the next on-demand dev project)
 
-## B. Backup and restore — mandatory
-- [ ] **[GATE]** First encrypted backup export (data, Auth, Storage) — docs/BACKUP_RESTORE.md §2–4
-- [ ] **[GATE]** Restore rehearsal on a **temporary isolated** Free project (owner approval), marker `restore`, production marker not imported, verification per §5 recorded with date and duration
-- [ ] **[GATE]** Rehearsal project deleted, local env file and decrypted dump copies deleted
+## B. Backup and restore — DEFERRED by owner decision 2026-12-06 (not a launch gate; limitation documented in docs/BACKUP_RESTORE.md)
+- [ ] (deferred) First encrypted backup export (data, Auth, Storage) — docs/BACKUP_RESTORE.md §2–4
+- [ ] (deferred) Restore rehearsal on a **temporary isolated** Free project (owner approval), marker `restore`, production marker not imported, verification per §5 recorded with date and duration
+- [ ] (deferred) Rehearsal project deleted, local env file and decrypted dump copies deleted
 - [ ] Weekly backup routine agreed (who, where, encryption password in the password manager)
 
 ## C. Authentication and e-mail
@@ -79,7 +79,8 @@ Local only: `.env.local` (production tooling: URL, publishable key, secret key, 
 
 | # | Step | Who | Why this position |
 | --- | --- | --- | --- |
-| H1 | Owner approves ONE temporary Free project → restore rehearsal **Part A** (synthetic data + test super admin with TOTP), docs/BACKUP_RESTORE.md §8.4 | Owner (project, password) + Claude (scripts) | proves backup/restore incl. Auth and MFA before anything real exists |
+| H1 | ~~Restore rehearsal Part A~~ — **deferred** (owner decision 2026-12-06) | – | – |
+| H1-old | (was) Owner approves ONE temporary Free project → restore rehearsal **Part A** (synthetic data + test super admin with TOTP), docs/BACKUP_RESTORE.md §8.4 | Owner (project, password) + Claude (scripts) | proves backup/restore incl. Auth and MFA before anything real exists |
 | H2 | Final pre-production test run on the empty production DB (time-limited authorisation) → clean-up verified → authorisation revoked | Owner authorises, Claude runs | last time destructive tests may touch production |
 | H3 | Push `main` to GitHub (approval) — **no** automatic production deployment yet, or deploy only after H4 | Owner approves | code incl. SR1 + Turbopack fix |
 | H4 | **Credential rotation:** reset the database password; create a new secret key and delete the old one (Supabase → API Keys); update `.env.local` locally; set `SUPABASE_SECRET_KEY` (Sensitive, Production) in Vercel | Owner | old values were used on the development PC and in test tooling |
@@ -87,6 +88,6 @@ Local only: `.env.local` (production tooling: URL, publishable key, secret key, 
 | H6 | Production deployment (approval), check it on the `*.vercel.app` URL (public pages; forms stay disabled — no active privacy version) | Owner approves; Claude checks | – |
 | H7 | **Domain:** Vercel → Domains → add `perfectly-hair.de` (+ `www` as redirect). At IONOS change **only** the web records Vercel shows (apex A record, `www` CNAME). **Keep** MX (`mx00/mx01.ionos.de`), SPF, DMARC, `resend._domainkey`, `send.*` records | Owner | invitation links and the Turnstile hostname check use `https://perfectly-hair.de` |
 | H8 | First super admin (supabase/bootstrap/first-super-admin.md) on the live domain, MFA enrolled | Owner | needs the domain (H7) and SMTP |
-| H9 | Restore rehearsal **Part B** with a real production backup (now with the owner's Auth data) → verify → temporary project deleted; weekly backup routine starts | Owner + Claude | gate B of this checklist |
+| H9 | ~~Restore rehearsal Part B~~ — **deferred**; (was) Restore rehearsal **Part B** with a real production backup (now with the owner's Auth data) → verify → temporary project deleted; weekly backup routine starts | Owner + Claude | gate B of this checklist |
 | H10 | Legal review → privacy versions activated → public forms open; real-device tests; smoke test §F | Owner + reviewer | forms open last |
 | H11 | Search Console, Business Profile, end the client demo | Owner | – |

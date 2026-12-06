@@ -1,5 +1,13 @@
 # Backup, restore and development environment (zero additional cost)
 
+> **Owner decision 2026-12-06 (final scope):** no second Supabase project, no local storage of client
+> data, no dependency on the developer's PC, no additional services or costs. Independent backups and
+> the restore rehearsal are therefore **deferred** and do **not** block the launch. Known limitation:
+> on the Supabase Free plan there are no downloadable automatic backups and no point-in-time
+> recovery — data lost through deletion, a platform incident or an account problem cannot be
+> restored by the salon. The scripts in §8 stay in the repository, unused, for a later decision
+> (e.g. a paid plan with backups, or an owner-run export on a salon device).
+
 Status: 2026-12-06 (Step 12.7 tooling, §8). **Scripts ready, restore drill NOT yet performed.** Production
 readiness is not claimed until the drill in §5 has been completed successfully.
 

@@ -85,7 +85,7 @@ Demo data remains only in the protected client demo (separate mode, never in pro
 | R4 | Real-device tests (iPhone Safari, Android Chrome) | open | M | ✔ | ✔ | ✔ |
 | R5 | Auth tests with an unmodified clock (CI/other machine) | open | M | – | ✔ | ✔ |
 | R6 | Production safety guard (environment marker; destructive tests/clean-up refuse production) + rotate DB password + secret key; dev project only on demand (owner decision 2026-12-05) | planned (§8) | **H** | ✔ | ✔ | ✔ |
-| R7 | Backups + **restore drill** | scripts ready + tools verified 2026-12-06 (BACKUP_RESTORE §8); drill open (needs the temporary project) | **H** | ✔ | ✔ | ✔ |
+| R7 | Backups + **restore drill** | scripts ready + tools verified 2026-12-06 (BACKUP_RESTORE §8); **deferred by owner decision 2026-12-06** (no second project, no local client data); limitation documented | **H** | ✔ | ✔ | – (documented risk) |
 | R8 | Vercel production env vars (no test variables) | open | **H** | ✔ | ✔ | ✔ |
 | R9 | Reconcile `main` with `origin/main` (+ `client-demo` fixes) | **done locally 2026-12-06** (merge `8bb4e5d`, Turbopack fix included; push = fast-forward, only with approval) | M | ✔ (push) | ✔ | ✔ |
 | R10 | Antivirus rule for CVs/HR documents | heuristics only | M | ✔ | ✔ | ✔ (organisational rule) |
