@@ -85,9 +85,9 @@ Demo data remains only in the protected client demo (separate mode, never in pro
 | R4 | Real-device tests (iPhone Safari, Android Chrome) | open | M | ✔ | ✔ | ✔ |
 | R5 | Auth tests with an unmodified clock (CI/other machine) | open | M | – | ✔ | ✔ |
 | R6 | Production safety guard (environment marker; destructive tests/clean-up refuse production) + rotate DB password + secret key; dev project only on demand (owner decision 2026-12-05) | planned (§8) | **H** | ✔ | ✔ | ✔ |
-| R7 | Backups + **restore drill** | strategy prepared, drill open | **H** | ✔ | ✔ | ✔ |
+| R7 | Backups + **restore drill** | scripts ready + tools verified 2026-12-06 (BACKUP_RESTORE §8); drill open (needs the temporary project) | **H** | ✔ | ✔ | ✔ |
 | R8 | Vercel production env vars (no test variables) | open | **H** | ✔ | ✔ | ✔ |
-| R9 | Reconcile `main` with `origin/main` (+ `client-demo` fixes) | open | M | ✔ (push) | ✔ | ✔ |
+| R9 | Reconcile `main` with `origin/main` (+ `client-demo` fixes) | **done locally 2026-12-06** (merge `8bb4e5d`, Turbopack fix included; push = fast-forward, only with approval) | M | ✔ (push) | ✔ | ✔ |
 | R10 | Antivirus rule for CVs/HR documents | heuristics only | M | ✔ | ✔ | ✔ (organisational rule) |
 | R13 | Dependency re-check (cross-spawn, glob) | 2026-12-13 | M | – | ✔ | – |
 | R15 | Domain, DNS, sitemap/canonical, Search Console, Business Profile | open | L | ✔ | ✔ | ✔ (domain) |
@@ -134,8 +134,8 @@ approval; no additional cost.
 | 12.4 | **Done (owner, manually, 2026-12-06):** Resend domain verification for `perfectly-hair.de` (SPF/DKIM), Cloudflare Turnstile production widget. Recommended (free): DMARC record; widget hostnames `perfectly-hair.de` (+ `www` if used) | **Owner** | ✔ |
 | 12.5 | Legal review of Datenschutz/Impressum; texts entered in the CMS, published with confirmation; privacy versions reviewed + activated | **Owner** + professional; Claude assists | ✔ |
 | 12.6 | Final test run on the still-empty production project (owner-approved authorisation) **incl. mandatory public-page cache-invalidation check with a correct clock**, then: rotate DB password + secret key, set `pre_launch = false` (from then on no destructive tool runs against production) | Claude runs tests; **Owner** authorises, rotates keys and closes pre-launch | ✔ |
-| 12.7 | Backup export + **restore rehearsal** on a temporary isolated free project — detailed plan in docs/BACKUP_RESTORE.md §7 (tools: PostgreSQL 17 client tools ZIP, free; owner creates/deletes the temporary project) | Claude (scripts, export, restore, verification) + **Owner** (approvals, project, encryption password) | ✔ |
-| 12.8 | Reconcile `main` with `origin/main`, merge client-demo fixes, final build/lint/typecheck | Claude (local); **push only with approval** | ✔ |
+| 12.7 | **Tooling ready (2026-12-06):** `backup-export.mjs` + `restore-verify.mjs`, built-in encryption, tools verified (BACKUP_RESTORE §8). Open: backup export + **restore rehearsal** on a temporary isolated free project — detailed plan in docs/BACKUP_RESTORE.md §7 (tools: PostgreSQL 17 client tools ZIP, free; owner creates/deletes the temporary project) | Claude (scripts, export, restore, verification) + **Owner** (approvals, project, encryption password) | ✔ |
+| 12.8 | **Done locally (2026-12-06, `8bb4e5d`):** reconciled `main` with `origin/main`, Turbopack build-cache fix from client-demo; typecheck/lint/build green. Safety branch `safety/main-before-reconcile-2026-12-06`. Demo-only login tweaks of `client-demo` (e6b0165) intentionally not merged (demo ends at launch) | Claude (local); **push only with approval** | ✔ |
 | 12.9 | Vercel production variables — **partly done (owner, 2026-12-06):** `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` (Production), `SUPABASE_PRODUCTION_PROJECT_REF` (Production + Preview). **Pending:** `SUPABASE_SECRET_KEY` (Production, Sensitive) after the key rotation in 12.6; domain on Vercel + DNS; deployment only with approval (no redeploy so far) | **Owner** with Claude's checklist | ✔ |
 | 12.10 | First super admin (bootstrap), real-device tests, auth test with an unmodified clock (CI) | **Owner** + Claude | ✔ |
 | 12.11 | Real data (employees, invitations, schedules, durations, retention decisions), Search Console/Business Profile, end the client demo | **Owner** | – |

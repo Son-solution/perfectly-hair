@@ -6,17 +6,17 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 ## Current status (2026-12-06)
 | Item | State |
 | --- | --- |
-| Completed and committed locally | Phase 5B Steps 1–11 (Step 11: `e7d8628`) and Step 12.1 production protection (`ae3920c`); documentation snapshot in the commit after it |
+| Completed and committed locally | Phase 5B Steps 1–11 (Step 11: `e7d8628`), Step 12.1 production protection (`ae3920c`), SR1 Turnstile hostname validation (`a196a61`), reconciliation merge with `origin/main` incl. Turbopack fix (`8bb4e5d`), backup/restore tooling + production configuration reference (commit after it) |
 | Database | existing Supabase project = **production**, marker `production` / `pre_launch = true`; all migrations up to `20261206110000_environment_guard` applied; **empty** (no users, sessions, customers, employees, files) |
 | Test protection | destructive tools refuse this database unless the owner explicitly authorises a time-limited window; **no authorisation active** |
-| Last verification | pgTAP 937/937, E2E 370/370, guard unit tests 20/20, build/typecheck/lint green |
-| GitHub / Vercel | nothing pushed or deployed since Phase 5A; local `main` diverges from `origin/main` (merge in Step 12.8, push only with approval) |
+| Last verification | 2026-12-06: unit tests 42/42 (Turnstile 15, backup crypto 6, backup guards 9, environment guard 12), typecheck/lint/production build green after the merge; read-only backup preflight against production OK. pgTAP 937/937 + E2E 370/370 last run for Step 12.1 (unchanged database) |
+| GitHub / Vercel | nothing pushed or deployed since Phase 5A; local `main` now contains `origin/main` (push would be a fast-forward) — push only with approval |
 | Configured by the owner (2026-12-06, manually) | Resend domain `perfectly-hair.de` verified; Supabase custom SMTP via Resend, German Auth templates, Site URL + redirect URL, Auth security settings, TOTP MFA; Cloudflare Turnstile production widget; Vercel Production variables `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `SUPABASE_PRODUCTION_PROJECT_REF` (+ Preview); no redeploy |
 | Not done yet (by decision) | `SUPABASE_SECRET_KEY` in Vercel (after key rotation, 12.6); Vercel domain/DNS; backup + restore rehearsal (12.7); final pre-production run + key rotation + closing pre-launch (12.6); merge/push (12.8); deployment; first super admin (12.10); legal review + privacy versions |
 
 ### Next actions
 1. **Owner:** remaining Step-12.2 answers (approval of the temporary restore project, backup place/rhythm + encryption password holder, owner e-mail + authenticator for the first super admin, legal reviewer); approve the backup/restore plan (docs/BACKUP_RESTORE.md §7). Never send keys or passwords in chat.
-2. **Claude — after approval:** backup tooling + export + restore rehearsal (12.7), final security review incl. server-side Turnstile hostname validation, then 12.6 / 12.8 preparation (no changes without approval).
+2. **Claude — after approval:** restore rehearsal Part A on the temporary project, then the order in docs/LAUNCH_CHECKLIST.md §H (H2–H11). Backup tooling, SR1 and the branch reconciliation are done locally.
 3. Then Steps 12.3–12.11 in `docs/REMAINING_WORK.md` §8; launch gates in `docs/LAUNCH_CHECKLIST.md` (incl. mandatory backup/restore rehearsal and the cache-invalidation check with a correct clock in Step 12.6).
 
 ## A. Needed from the owner

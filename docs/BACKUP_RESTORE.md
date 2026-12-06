@@ -1,6 +1,6 @@
 # Backup, restore and development environment (zero additional cost)
 
-Status: 2026-12-05 (Step 11). **Strategy prepared, restore drill NOT yet performed.** Production
+Status: 2026-12-06 (Step 12.7 tooling, §8). **Scripts ready, restore drill NOT yet performed.** Production
 readiness is not claimed until the drill in §5 has been completed successfully.
 
 ## 1. Starting point
@@ -59,7 +59,7 @@ required; not created yet.** Backup data is restored only there, never into a de
 
 ## 7. Execution plan for the rehearsal (Step 12.7, prepared 2026-12-06 — nothing executed yet)
 
-### 7.1 Tools (free)
+### 7.1 Tools (free) — superseded by §8 (tools verified, encryption built in)
 - `supabase db dump` needs Docker (excluded) and `pg_dump`/`psql` are not installed. Proposal:
   the **official PostgreSQL 17 client binaries as a ZIP** (no installer, no Windows service), unpacked
   in a tools folder **outside** the repository; version 17 matches the server (Postgres 17).
@@ -92,3 +92,90 @@ Recommendation: run the rehearsal **after the first super admin exists (12.10) a
 customer data**, so that the Auth part (password hash + TOTP factor) is really tested, and repeat it
 after the first weeks of real use. Production readiness stays blocked until §7.3 #5 is recorded as
 successful.
+
+## 8. Implementation (2026-12-06) — tooling ready, nothing exported or restored yet
+
+### 8.1 Tools on this PC (verified 2026-12-06)
+- PostgreSQL **17.12** client binaries, official EDB ZIP `postgresql-17.12-3-windows-x64-binaries.zip`,
+  unpacked to `C:\Users\nawar\tools\pg17\pgsql` (outside the repository; override with `PH_PG_BIN`).
+  ZIP SHA-256 matches the published checksum; `pg_dump.exe`, `psql.exe`, `pg_restore.exe`, `libpq.dll`
+  carry a **valid Authenticode signature of EnterpriseDB Corporation**; `bin/` is complete (68/68 files,
+  byte-identical to the ZIP). The unpacking stopped inside `pgAdmin 4`; pgAdmin, StackBuilder and
+  `share/` are not needed by the client tools and were left as they are.
+- Runtime dependencies are checked by the scripts on every run (PE import table, transitively):
+  7 bundled DLLs (libpq, libssl/libcrypto 3, libintl, libiconv, liblz4, libzstd) + Windows system DLLs
+  incl. the VC++ runtime `vcruntime140.dll` (present). Server version = 17.12 (match).
+- Encryption: **built into the scripts** (Node.js crypto, no extra software): scrypt (N=2^17, r=8, p=1)
+  + AES-256-GCM in 1 MiB authenticated records; wrong password, altered, reordered, truncated or
+  extended files are refused. 7-Zip is therefore not required.
+
+### 8.2 Scripts
+| Script | Purpose | Writes to |
+| --- | --- | --- |
+| `supabase/scripts/backup-export.mjs` | read-only export of production (default) or of the temporary project (`--source=restore`); `--check` = preflight only | a new folder below `PH_BACKUP_DIR` (default `%USERPROFILE%\PerfectlyHair-Backups`, refused inside the repo) |
+| `supabase/scripts/restore-verify.mjs` | `check`, `init-marker`, `seed`, `wipe`, `import`, `verify` on the **temporary** project only | the temporary project; verification report into the backup folder |
+| `supabase/scripts/lib/backup-crypto.mjs`, `backup-common.mjs`, `pg-tools.mjs` | encryption, guards, TOTP, tool checks | – |
+Unit tests: `node --test supabase/scripts/lib/backup-crypto.test.mjs supabase/scripts/lib/backup-common.test.mjs`.
+
+Backup folder content (only encrypted files + a manifest without personal data):
+`manifest.json` (row counts per table, checksums, migrations, tool versions), `schema.sql.enc`,
+`data.sql.enc` (public, private, audit + `auth.users`, `auth.identities`, `auth.mfa_factors`; without
+`private.environment` and `private.test_run_authorizations`), `schema-snapshot.json.enc`,
+`storage-index.json.enc`, `storage/NNNNNN.enc`, `LIESMICH.txt`. Plaintext never touches the disk; after
+writing, every file is decrypted once in memory and compared with its checksum.
+
+Password handling: asked twice on the terminal without echo (never an argument, never printed,
+never stored); `PH_BACKUP_PASSWORD_FILE` exists only for automation. The owner keeps it in the
+password manager. Losing it makes the backup unusable.
+
+### 8.3 Production protection
+- Export: read-only (`begin transaction read only`, `pg_dump`); requires the typed project id
+  (`PH_CONFIRM_TARGET`) and the marker of the expected source.
+- Every writing restore step requires all of: marker `restore` with the same project id, typed project
+  id, project id ≠ `SUPABASE_PRODUCTION_PROJECT_REF`, no production variables loaded (only
+  `--env-file=.env.restore.local` with `RESTORE_*` names), not on Vercel — and every writing SQL
+  transaction re-checks the marker **inside the database** (`RESTORE_GUARD`). Verified 2026-12-06: with
+  production values the script refuses at each layer (read-only `check` command).
+- Import runs in one explicit transaction; `COMMIT` is sent only after the whole file decrypted,
+  authenticated and matched the manifest checksum — otherwise nothing is kept.
+
+### 8.4 Rehearsal procedure (needs the owner's approval of ONE temporary Free project)
+Free plan allows two active projects (production + this one). Data restored there is deleted with
+the project.
+
+`.env.restore.local` (git-ignored via `.env.*`, created by the owner on this PC, never in chat):
+`RESTORE_SUPABASE_URL`, `RESTORE_PUBLISHABLE_KEY`, `RESTORE_SECRET_KEY`, `RESTORE_DB_URL` (session pooler,
+port 5432), `SUPABASE_PRODUCTION_PROJECT_REF`. Every command: `PH_CONFIRM_TARGET=<temp id> node
+--env-file=.env.restore.local supabase/scripts/restore-verify.mjs <command>`.
+
+**Part A — synthetic round trip (proves Auth password hash + TOTP + Storage):**
+1. Owner creates the temporary project (EU region). Apply all migrations to it (`supabase db push`
+   with its DB URL), then `init-marker`.
+2. `seed` — 3 fictional employees, 2 fictional customers, a temporary test `super_admin`
+   (`restore-probe-…@example.com`, random password) **with a verified TOTP factor**, one synthetic PDF in
+   `hr-documents`. Credentials are stored only encrypted (`rehearsal-credentials-*.json.enc`).
+3. `backup-export.mjs --source=restore` (with `RESTORE_*` variables) → encrypted backup.
+4. `wipe --yes-wipe=<temp id>` → all data, Auth users and files gone; marker stays.
+5. `import --backup=<folder>` → `verify --backup=<folder> --credentials=<file.enc>`: counts, migrations,
+   schema, RLS, audit immutability, marker, Storage checksums, **sign-in with the restored password
+   hash, TOTP challenge with the restored factor (AAL2)**, role `super_admin`, anonymous access blocked.
+   TOTP codes use the server's HTTPS time, not the VPN-skewed PC clock.
+
+**Part B — production backup (proves the real export restores):**
+6. `backup-export.mjs` against production (read-only; owner enters the backup password).
+7. On the temporary project: `wipe` → `import --backup=<production backup>` → `verify --backup=<…>`.
+   (No credentials until the first super admin exists; repeat Part B after 12.10 to cover real Auth.)
+8. `wipe`, owner deletes the temporary project, delete `.env.restore.local`; keep only the encrypted
+   backup folders (copy to the USB drive + second place). Record date, duration and result in §5.
+
+### 8.5 What cannot be exported/restored automatically
+| Item | Why | Recovery |
+| --- | --- | --- |
+| Supabase Auth configuration (SMTP/Resend, German templates, Site/redirect URLs, MFA, sign-up off, password policy) | project settings, not database data | re-enter from the checklist (docs/LAUNCH_CHECKLIST.md §C, §G) |
+| API keys, JWT secret, DB password | belong to each project | new project = new keys → update `.env.local` / Vercel; every user signs in again |
+| Sessions / refresh tokens | deliberately not exported | users sign in again |
+| TOTP factors **if** the platform encrypts factor secrets with a project-specific key | unknown until Part A shows it | Part A verifies it; if it fails, users re-enrol MFA after a restore (password still works) — then documented here |
+| Vercel env vars, Cloudflare Turnstile, Resend, DNS | external services | values in the owner's password manager; names in docs/LAUNCH_CHECKLIST.md §G |
+| pg_cron job, buckets, policies | created by the migrations | `db push` recreates them |
+| Supabase platform objects (extensions, event triggers, roles) | managed by Supabase | reported as information by `verify` |
+| Possible `session_replication_role` / `truncate` restrictions on a new platform version | used by `wipe`/`import` to bypass append-only triggers during restore | Part A shows it; fallback documented after the rehearsal |
