@@ -97,7 +97,7 @@ successful.
 
 ### 8.1 Tools on this PC (verified 2026-12-06)
 - PostgreSQL **17.12** client binaries, official EDB ZIP `postgresql-17.12-3-windows-x64-binaries.zip`,
-  unpacked to `C:\Users\nawar\tools\pg17\pgsql` (outside the repository; override with `PH_PG_BIN`).
+  unpacked to `%USERPROFILE%\tools\pg17\pgsql` (outside the repository; override with `PH_PG_BIN`).
   ZIP SHA-256 matches the published checksum; `pg_dump.exe`, `psql.exe`, `pg_restore.exe`, `libpq.dll`
   carry a **valid Authenticode signature of EnterpriseDB Corporation**; `bin/` is complete (68/68 files,
   byte-identical to the ZIP). The unpacking stopped inside `pgAdmin 4`; pgAdmin, StackBuilder and
