@@ -37,7 +37,7 @@ Last update: 2026-12-05 (after Step 11). Consolidated inventory with dependencie
 | C6 | Backup/restore: zero-cost manual strategy prepared (docs/BACKUP_RESTORE.md); **restore drill not yet performed** (needs the temporary second project) |
 | C7 | Legal confirmations: leave rules (§19.5), retention periods (§6/§11.7), Datenschutz texts |
 | C8 | Vercel production environment variables; never set test variables there |
-| C9 | Cloudflare Turnstile site + keys (`NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`); public request form stays disabled until then |
+| C9 | Cloudflare Turnstile site + keys (`NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`); public request form stays disabled until then. Server-side hostname validation (SR1) done 2026-12-06; optional `TURNSTILE_ALLOWED_HOSTNAMES` for `www` |
 | C10 | Datenschutz text for appointment requests AND applications; then create, mark as legally reviewed and activate both privacy-notice versions in Einstellungen → Datenschutz |
 | C11 | Virus scanning of uploaded CVs and HR documents (today: content checks, active-PDF rejection, quarantine heuristic — NOT equivalent to antivirus) |
 | C13 | Hosting: owner has a **paid Vercel plan** (commercial use allowed) — keep usage within its included limits, no upgrade |

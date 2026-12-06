@@ -1636,6 +1636,18 @@ titles, pay amounts) are redacted in `audit.log`.
      Production only).
   3. Redeploy.
   4. Update /datenschutz: Turnstile, request data, legal basis Art. 6 (1) b.
+- **Server-side hostname validation (SR1, Step 12):** `verifyTurnstile` →
+  `src/features/forms/turnstile-check.ts` accepts a token only if `siteverify` returns
+  `success: true` **and** its `hostname` equals the host of `NEXT_PUBLIC_SITE_URL` or one of the
+  exact hosts in the optional server-only `TURNSTILE_ALLOWED_HOSTNAMES` (comma-separated, e.g.
+  `www.perfectly-hair.de`; malformed entries and wildcards are ignored). The expected hosts come
+  only from configuration, never from the request. Fail closed: missing/invalid response, missing
+  hostname, no configured host, network error or timeout (8 s) → refused. Cloudflare **test
+  secrets** (`1x…`, `2x…`, `3x…`, which pass every token) are refused on every Vercel deployment
+  (`VERCEL`/`VERCEL_ENV` set: production, preview, development) and whenever a configured host is
+  public; they are accepted only locally with a localhost site URL. A Vercel preview using the real
+  secret is refused as well, because its hostname is not the production host. Unit tests:
+  `node --test src/features/forms/turnstile-check.test.mjs` (15).
 
 ### 20.5 Customers & GDPR
 - Search over name, phone (also normalised) or e-mail, with pagination (`search_customers`,

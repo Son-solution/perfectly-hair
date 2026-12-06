@@ -145,7 +145,7 @@ approval; no additional cost.
 ## 9. Final security review before go-live (checklist, code changes only with approval)
 | # | Item | Status |
 | --- | --- | --- |
-| SR1 | **Server-side Turnstile hostname validation:** `verifyTurnstile` accepts a token only if the `siteverify` response has `success = true` **and** `hostname` equals the production host (from `NEXT_PUBLIC_SITE_URL`, optionally `www`); optional `action` per form. Today only `success` is checked; the widget's domain list in Cloudflare is the only hostname restriction | open (small code change + tests) |
+| SR1 | **Server-side Turnstile hostname validation:** `verifyTurnstile` accepts a token only if the `siteverify` response has `success = true` **and** `hostname` equals the production host (from `NEXT_PUBLIC_SITE_URL`, optionally `www`); optional `action` per form. Expected hosts only from configuration (`NEXT_PUBLIC_SITE_URL` + optional server-only `TURNSTILE_ALLOWED_HOSTNAMES`); Cloudflare test secrets refused on every Vercel deployment; fail closed | **done 2026-12-06** (unit tests 15/15, docs §20.4) |
 | SR2 | Vercel scopes: production keys only in Production; Preview without production keys (app gate blocks anyway) | owner configured; verify after the first production deployment |
 | SR3 | Supabase Auth: sign-up off, password length ≥ 10, MFA, redirect allow-list only the production domain (+ localhost for development, without wildcards on foreign hosts) | owner configured; confirm |
 | SR4 | Secrets: key rotation (12.6), `SUPABASE_SECRET_KEY` only in Vercel Production (Sensitive) and the local `.env.local`; nothing in Git (scan before every commit) | open (12.6) |
