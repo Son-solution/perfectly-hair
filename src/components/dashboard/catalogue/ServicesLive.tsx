@@ -110,7 +110,7 @@ export function ServicesLive({ data, canEdit, canQualify }: { data: CatalogueAdm
             {history.rows.map((h, k) => (
               <li key={k} className="flex flex-wrap justify-between gap-2 border-b border-dash-border py-1">
                 <span>{AUD_DE[h.audience as Aud]}{h.locationId ? ` · ${data.locations.find((l) => l.id === h.locationId)?.name ?? "Standort"}` : ""}: {h.kurz !== null || h.mittel !== null || h.lang !== null ? [h.kurz, h.mittel, h.lang].map((c) => (c === null ? "–" : fmt(c, false))).join(" / ") : fmt(h.priceCents, h.priceIsFrom)}{h.durationMin ? ` · ${h.durationMin} Min.` : ""}</span>
-                <span className="text-xs text-dash-muted">{new Date(h.validFrom).toLocaleDateString("de-DE")} – {h.validTo ? new Date(h.validTo).toLocaleDateString("de-DE") : "aktuell"}</span>
+                <span className="text-xs text-dash-muted">{new Date(h.validFrom).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })} – {h.validTo ? new Date(h.validTo).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }) : "aktuell"}</span>
               </li>
             ))}
           </ul>

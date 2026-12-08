@@ -87,7 +87,7 @@ export function DocumentsTab({ employeeId, extras, canManage }: { employeeId: st
         onConfirm={async (reason) => { if (del) await run(API("dokument-loeschen"), { documentId: del, reason }, "Dokument gelöscht.", "del"); setDel(null); }} />
       <Dialog open={!!log} onClose={() => setLog(null)} wide title="Zugriffsprotokoll Dokumente">
         {log && (log.length === 0 ? <EmptyState title="Noch keine Zugriffe" /> : (
-          <ul className="space-y-1 text-sm">{log.map((l, i) => <li key={i} className="flex flex-wrap justify-between gap-2 border-b border-dash-border py-1"><span>{l.action === "document_deleted" ? "Gelöscht" : "Abgerufen"}: {l.title ?? "–"}</span><span className="text-xs text-dash-muted">{new Date(l.occurred_at).toLocaleString("de-DE")} · {l.actor}</span></li>)}</ul>
+          <ul className="space-y-1 text-sm">{log.map((l, i) => <li key={i} className="flex flex-wrap justify-between gap-2 border-b border-dash-border py-1"><span>{l.action === "document_deleted" ? "Gelöscht" : "Abgerufen"}: {l.title ?? "–"}</span><span className="text-xs text-dash-muted">{new Date(l.occurred_at).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })} · {l.actor}</span></li>)}</ul>
         ))}
       </Dialog>
       {toastNode}

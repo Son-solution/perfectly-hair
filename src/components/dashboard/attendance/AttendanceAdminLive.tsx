@@ -121,7 +121,7 @@ function EmployeeTab(p: Props & { href: (o: Record<string, string | undefined>) 
             <Stat label="Zeitkonto kumuliert" value={fmtSec(m.cumulativeSec, true)} hint={`Übertrag ${fmtSec(m.carriedInSec, true)} · freigegebene Überstunden ${fmtSec(m.approvedOvertimeSec)}`} />
           </div>
           <Card className="mb-4" title={`Monat ${dayLabel(p.month, { month: "long", year: "numeric" })}`}
-            description={m.status === "abgeschlossen" ? `Abgeschlossen am ${m.closedAt ? new Date(m.closedAt).toLocaleDateString("de-DE") : ""} – gesperrt für Änderungen.` : "Offen – Korrekturen und Buchungen möglich."}
+            description={m.status === "abgeschlossen" ? `Abgeschlossen am ${m.closedAt ? new Date(m.closedAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }) : ""} – gesperrt für Änderungen.` : "Offen – Korrekturen und Buchungen möglich."}
             action={<div className="flex flex-wrap gap-2">
               <a className={btn("ghost", "sm")} href={`/api/zeiterfassung/export?mitarbeiter=${d.employeeId}&monat=${p.month}`}>CSV (Excel)</a>
               {m.status === "offen" && <button type="button" className={btn("secondary", "sm")} disabled={own} title={own ? "Eigene Zeiten bearbeitet eine andere berechtigte Person" : undefined} onClick={() => setCorrect(true)}>Zeit korrigieren</button>}
@@ -136,7 +136,7 @@ function EmployeeTab(p: Props & { href: (o: Record<string, string | undefined>) 
             {(d.adjustments.length > 0 || d.events.length > 0) && (
               <ul className="mt-3 space-y-1 text-xs">
                 {d.adjustments.map((a) => <li key={a.id}>{ADJ_DE[a.kind]}: <strong className="tabular-nums">{fmtSec(a.seconds, true)}</strong> – {a.reason}</li>)}
-                {d.events.map((e, i) => <li key={i} className="text-dash-muted">{new Date(e.at).toLocaleString("de-DE")} · {e.action === "abgeschlossen" ? "abgeschlossen" : "wieder geöffnet"}{e.note ? ` – ${e.note}` : ""}</li>)}
+                {d.events.map((e, i) => <li key={i} className="text-dash-muted">{new Date(e.at).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })} · {e.action === "abgeschlossen" ? "abgeschlossen" : "wieder geöffnet"}{e.note ? ` – ${e.note}` : ""}</li>)}
               </ul>
             )}
           </Card>

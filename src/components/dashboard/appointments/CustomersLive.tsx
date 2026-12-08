@@ -79,7 +79,7 @@ function CustomerDetail({ d, canNotes }: { d: NonNullable<Detail>; canNotes: boo
   const locked = !!c.anonymizedAt;
   return (
     <div className="space-y-6">
-      <Card title={`${c.firstName} ${c.lastName}`} description={`Kunde seit ${new Date(c.createdAt).toLocaleDateString("de-DE")}`}
+      <Card title={`${c.firstName} ${c.lastName}`} description={`Kunde seit ${new Date(c.createdAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}`}
         action={!locked && <button type="button" className={btn("primary", "sm")} disabled={busy !== null} onClick={() => run(A("kunde-speichern"), { id: c.id, ...f }, "Kundendaten gespeichert.")}>Speichern</button>}>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Vorname" htmlFor="cu-first"><input id="cu-first" className={inputCls} disabled={locked} value={f.firstName} onChange={(e) => setF({ ...f, firstName: e.target.value })} /></Field>
@@ -91,9 +91,9 @@ function CustomerDetail({ d, canNotes }: { d: NonNullable<Detail>; canNotes: boo
       <Card title="Datenschutz">
         <dl className="grid gap-2 text-sm sm:grid-cols-2">
           <dt className="text-dash-muted">Rechtsgrundlage</dt><dd>{LEGAL_DE[c.legalBasis] ?? c.legalBasis}</dd>
-          <dt className="text-dash-muted">Hinweis-Version</dt><dd>{c.privacyVersion ?? "–"} · erfasst {new Date(c.legalRecordedAt).toLocaleDateString("de-DE")}</dd>
+          <dt className="text-dash-muted">Hinweis-Version</dt><dd>{c.privacyVersion ?? "–"} · erfasst {new Date(c.legalRecordedAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}</dd>
           <dt className="text-dash-muted">Werbeeinwilligung</dt>
-          <dd>{c.marketingConsentAt ? `ja, seit ${new Date(c.marketingConsentAt).toLocaleDateString("de-DE")} (${c.marketingSource ?? "–"})` : c.marketingWithdrawnAt ? `widerrufen am ${new Date(c.marketingWithdrawnAt).toLocaleDateString("de-DE")}` : "nein"}</dd>
+          <dd>{c.marketingConsentAt ? `ja, seit ${new Date(c.marketingConsentAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })} (${c.marketingSource ?? "–"})` : c.marketingWithdrawnAt ? `widerrufen am ${new Date(c.marketingWithdrawnAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}` : "nein"}</dd>
         </dl>
         {!locked && (
           <div className="mt-4 flex flex-wrap gap-2">
@@ -125,7 +125,7 @@ function CustomerDetail({ d, canNotes }: { d: NonNullable<Detail>; canNotes: boo
             <textarea aria-label="Neue Notiz" rows={2} className={textareaCls} value={note} onChange={(e) => setNote(e.target.value)} />
             <button type="button" className={btn("secondary", "sm")} disabled={busy !== null || note.trim().length < 2} onClick={async () => { if (await run(A("kunde-notiz"), { id: c.id, text: note }, "Notiz gespeichert.")) setNote(""); }}>Notiz hinzufügen</button>
           </div>}
-          {d.notes.length === 0 ? <p className="text-sm text-dash-muted">Keine Notizen.</p> : <ul className="space-y-2 text-sm">{d.notes.map((n) => <li key={n.id}><span className="block text-xs text-dash-muted">{new Date(n.at).toLocaleString("de-DE")}</span>{n.text}</li>)}</ul>}
+          {d.notes.length === 0 ? <p className="text-sm text-dash-muted">Keine Notizen.</p> : <ul className="space-y-2 text-sm">{d.notes.map((n) => <li key={n.id}><span className="block text-xs text-dash-muted">{new Date(n.at).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}</span>{n.text}</li>)}</ul>}
         </Card>
       )}
       <ConfirmDialog open={merge !== null} onClose={() => setMerge(null)} requireReason title="Profile zusammenführen" confirmLabel="Zusammenführen"

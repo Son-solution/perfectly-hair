@@ -140,7 +140,7 @@ function DocEditor({ docKey, title, doc, current, imgOpts, hint, pageSlug }: {
           <ul className="space-y-1 text-sm">
             {versions.map((v) => (
               <li key={v.version} className="flex flex-wrap items-center justify-between gap-2 border-b border-dash-border py-1.5">
-                <span>Version {v.version} · {new Date(v.created_at).toLocaleString("de-DE")}{v.note ? ` · ${v.note}` : ""}{v.legal_confirmed ? " · rechtlich bestätigt" : ""}</span>
+                <span>Version {v.version} · {new Date(v.created_at).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}{v.note ? ` · ${v.note}` : ""}{v.legal_confirmed ? " · rechtlich bestätigt" : ""}</span>
                 <button type="button" className={btn("ghost", "sm")} onClick={async () => { if (await run(API("wiederherstellen"), { key: docKey, version: v.version }, "Version als Entwurf übernommen.", "restore")) setVersions(null); }}>Wiederherstellen</button>
               </li>
             ))}

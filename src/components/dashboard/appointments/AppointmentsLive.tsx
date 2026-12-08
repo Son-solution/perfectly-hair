@@ -189,7 +189,7 @@ function ApptDialog({ a, employees, today, now, onClose, canCustomers }: { a: Ap
           {canCustomers && a.customerId && <Link className="text-xs underline" href={`/admin/customers?kunde=${a.customerId}`}>Kundenprofil öffnen</Link>}
           <div>
             <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-dash-muted">Verlauf</p>
-            <ol className="space-y-1 text-xs">{a.events.map((e, i) => <li key={i}>{new Date(e.at).toLocaleString("de-DE")} · {e.action}{e.note ? ` – ${e.note}` : ""}</li>)}</ol>
+            <ol className="space-y-1 text-xs">{a.events.map((e, i) => <li key={i}>{new Date(e.at).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })} · {e.action}{e.note ? ` – ${e.note}` : ""}</li>)}</ol>
           </div>
         </div>
         <div className="space-y-4">

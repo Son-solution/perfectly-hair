@@ -24,7 +24,7 @@ export default async function StaffDocumentsPage() {
               <tbody>
                 {docs.map((d) => (
                   <tr key={d.id}>
-                    <Td className="font-medium">{d.title}<span className="block text-xs font-normal text-dash-muted">{new Date(d.createdAt).toLocaleDateString("de-DE")} · {fmtSize(d.sizeBytes)}</span></Td>
+                    <Td className="font-medium">{d.title}<span className="block text-xs font-normal text-dash-muted">{new Date(d.createdAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })} · {fmtSize(d.sizeBytes)}</span></Td>
                     <Td>{DOCUMENT_KIND_DE[d.kind] ?? d.kind}</Td>
                     <Td className="text-right"><a className={btn("secondary", "sm")} href={`/api/personal/dokument?id=${d.id}`}>Herunterladen</a></Td>
                   </tr>

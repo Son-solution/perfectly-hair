@@ -43,7 +43,7 @@ export function MyCompensationLive({ summaries, employeeId, history = [] }: { su
           <ul className="divide-y divide-dash-border text-sm">
             {history.map((h) => (
               <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                <span>{monthLabel(h.month)} · Fassung {h.version}{h.superseded ? <span className="ml-2 rounded-full bg-dash-subtle px-2 py-0.5 text-xs text-dash-muted line-through">ersetzt{h.supersededAt ? ` am ${new Date(h.supersededAt).toLocaleDateString("de-DE")}` : ""}</span> : <span className="ml-2 rounded-full border border-dash-strong px-2 py-0.5 text-xs">aktuell</span>}</span>
+                <span>{monthLabel(h.month)} · Fassung {h.version}{h.superseded ? <span className="ml-2 rounded-full bg-dash-subtle px-2 py-0.5 text-xs text-dash-muted line-through">ersetzt{h.supersededAt ? ` am ${new Date(h.supersededAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}` : ""}</span> : <span className="ml-2 rounded-full border border-dash-strong px-2 py-0.5 text-xs">aktuell</span>}</span>
                 <span className="tabular-nums text-dash-muted">{hours(h.payableSec)} · {eur(h.preliminaryGrossCents)}</span>
               </li>
             ))}

@@ -170,7 +170,7 @@ function AccessTab(p: RecordProps) {
             <dl className="grid grid-cols-2 gap-3 text-sm">
               <dt className="text-dash-muted">Rolle</dt><dd>{a.role === "super_admin" ? "Super-Admin" : a.role === "admin" ? "Admin" : "Mitarbeiter"}</dd>
               <dt className="text-dash-muted">Status</dt><dd>{accountLabel(e)}</dd>
-              <dt className="text-dash-muted">Letzte Anmeldung</dt><dd>{a.lastSignInAt ? new Date(a.lastSignInAt).toLocaleString("de-DE") : "noch nie"}</dd>
+              <dt className="text-dash-muted">Letzte Anmeldung</dt><dd>{a.lastSignInAt ? new Date(a.lastSignInAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" }) : "noch nie"}</dd>
             </dl>
             {p.can.manage && (
               <div className="flex flex-wrap gap-2">
@@ -500,7 +500,7 @@ function HistoryTab(p: RecordProps) {
           <ol className="space-y-4 text-sm">
             {p.history.map((h, i) => (
               <li key={i} className="border-l-2 border-dash-border pl-3">
-                <p className="text-xs text-dash-muted">{new Date(h.at).toLocaleString("de-DE")}{h.reason ? ` · ${h.reason}` : ""}</p>
+                <p className="text-xs text-dash-muted">{new Date(h.at).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}{h.reason ? ` · ${h.reason}` : ""}</p>
                 {Object.entries(h.changes).map(([k, c]) => <p key={k}>{HISTORY_FIELD_LABEL[k] ?? k}: {show(c.von)} → <strong>{show(c.zu)}</strong></p>)}
               </li>
             ))}
@@ -516,7 +516,7 @@ function HistoryTab(p: RecordProps) {
           </div>
         )}
         {p.notes.length === 0 ? <p className="text-sm text-dash-muted">Keine Notizen.</p> : (
-          <ul className="space-y-3 text-sm">{p.notes.map((n) => <li key={n.id}><p className="text-xs text-dash-muted">{new Date(n.at).toLocaleString("de-DE")}</p><p className="whitespace-pre-line">{n.text}</p></li>)}</ul>
+          <ul className="space-y-3 text-sm">{p.notes.map((n) => <li key={n.id}><p className="text-xs text-dash-muted">{new Date(n.at).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}</p><p className="whitespace-pre-line">{n.text}</p></li>)}</ul>
         )}
       </Card>
       {toastNode}

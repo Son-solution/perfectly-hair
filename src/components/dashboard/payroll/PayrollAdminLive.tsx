@@ -126,7 +126,7 @@ function EmployeeDetail({ d, month, ownEmployeeId, canCommission, accountClosed,
   const needsAck = (r?.warnings ?? []).some((w) => ACK_REQUIRED.includes(w)) || singleAdmin && !!r && (r.preparedBy === userId);
   const q = `monat=${month}&mitarbeiter=${d.employeeId}`;
   return (
-    <Card title={`${d.employeeName} · ${monthLabel(month)}`} description={r ? `${STATUS_DE[r.status]} · Version ${r.version}${r.calculatedAt ? ` · berechnet ${new Date(r.calculatedAt).toLocaleString("de-DE")}` : ""}` : "Noch nicht vorbereitet"}
+    <Card title={`${d.employeeName} · ${monthLabel(month)}`} description={r ? `${STATUS_DE[r.status]} · Version ${r.version}${r.calculatedAt ? ` · berechnet ${new Date(r.calculatedAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}` : ""}` : "Noch nicht vorbereitet"}
       action={<div className="flex flex-wrap gap-2">
         <a className={btn("ghost", "sm")} href={X(`art=mitarbeiter&format=pdf&${q}`)}>PDF</a>
         <a className={btn("ghost", "sm")} href={X(`art=mitarbeiter&format=xlsx&${q}`)}>Excel</a>
@@ -260,7 +260,7 @@ function EmployeeDetail({ d, month, ownEmployeeId, canCommission, accountClosed,
           <ul className="space-y-1 text-xs">
             {d.versions.map((v) => (
               <li key={v.id}>v{v.version}: {STATUS_DE[v.status]} · {eur(v.preliminaryGrossCents)}{v.supersededAt ? " · ersetzt" : ""}{v.reopenReason ? ` · Grund: ${v.reopenReason}` : ""}
-                <ul className="ml-4 text-dash-muted">{d.events.filter((e) => e.recordId === v.id).map((e, i) => <li key={i}>{new Date(e.at).toLocaleString("de-DE")} · {e.action}{e.note ? ` – ${e.note}` : ""}</li>)}</ul>
+                <ul className="ml-4 text-dash-muted">{d.events.filter((e) => e.recordId === v.id).map((e, i) => <li key={i}>{new Date(e.at).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })} · {e.action}{e.note ? ` – ${e.note}` : ""}</li>)}</ul>
               </li>
             ))}
           </ul>

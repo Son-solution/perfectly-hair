@@ -104,7 +104,7 @@ export function UsersRoles({ data, canRoles, me }: { data: { users: UserRow[]; p
           <ul className="space-y-2 text-sm">
             {history.rows.map((h, i) => (
               <li key={i} className="border-b border-dash-border pb-2">
-                <span className="text-xs text-dash-muted">{new Date(h.occurredAt).toLocaleString("de-DE")} · {h.actor}</span>
+                <span className="text-xs text-dash-muted">{new Date(h.occurredAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })} · {h.actor}</span>
                 <span className="block">{h.table === "public.profile_permission_overrides" ? `Recht ${String((h.newData ?? h.oldData)?.permission ?? "")}: ${h.action === "delete" ? "zurück zum Standard" : String(h.newData?.effect) === "grant" ? "zusätzlich erteilt" : "entzogen"}` : h.fields?.includes("role") ? `Rolle: ${ROLE_DE[h.oldData?.role as UserRow["role"]] ?? "–"} → ${ROLE_DE[h.newData?.role as UserRow["role"]] ?? "–"}` : ACTION_DE[h.action] ?? h.action}</span>
                 {h.reason && <span className="block text-xs text-dash-muted">Begründung: {h.reason}</span>}
               </li>
