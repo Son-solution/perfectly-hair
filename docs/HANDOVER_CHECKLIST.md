@@ -7,10 +7,10 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 | Item | State |
 | --- | --- |
 | Completed and committed locally | Phase 5B Steps 1–11 (Step 11: `e7d8628`), Step 12.1 production protection (`ae3920c`), SR1 Turnstile hostname validation (`a196a61`), reconciliation merge with `origin/main` incl. Turbopack fix (`8bb4e5d`), backup/restore tooling + production configuration reference (commit after it) |
-| Database | existing Supabase project = **production**, marker `production` / `pre_launch = true`; all migrations up to `20261206110000_environment_guard` applied; **empty** (no users, sessions, customers, employees, files) |
+| Database | Supabase production (EU, Ireland), marker `production`, `pre_launch = false` since 2026-12-07; one account (`info@perfectly-hair.de`, super_admin); no customer/appointment data yet |
 | Test protection | destructive tools refuse this database unless the owner explicitly authorises a time-limited window; **no authorisation active** |
 | Last verification | 2026-12-07 final pre-production run (owner-authorised, revoked): pgTAP 937/937; E2E 369/370 + rerun covering the remaining check (failures caused by the VPN-skewed clock / network drops on the dev PC, not by the application); clean-up verified, database empty; unit tests 53/53; typecheck/lint/build green |
-| GitHub / Vercel | nothing pushed or deployed since Phase 5A; local `main` now contains `origin/main` (push would be a fast-forward) — push only with approval |
+| GitHub / Vercel | **live since 2026-12-07** on https://perfectly-hair.de (Vercel Pro of the developer — owner decision 2026-12-08: hosting and technical maintenance stay with the developer; no ownership transfer for now) |
 | Configured by the owner (2026-12-06, manually) | Resend domain `perfectly-hair.de` verified; Supabase custom SMTP via Resend, German Auth templates, Site URL + redirect URL, Auth security settings, TOTP MFA; Cloudflare Turnstile production widget; Vercel Production variables `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `SUPABASE_PRODUCTION_PROJECT_REF` (+ Preview); no redeploy |
 | Not done yet (by decision) | `SUPABASE_SECRET_KEY` in Vercel (after key rotation, 12.6); Vercel domain/DNS; backup + restore rehearsal (12.7); final pre-production run + key rotation + closing pre-launch (12.6); merge/push (12.8); deployment; first super admin (12.10); legal review + privacy versions |
 
@@ -66,8 +66,9 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
   - Site URL + redirect URLs;
   - minimum password length 10, leaked-password protection, "Secure password change";
   - optional: shorter JWT expiry.
-- [ ] First super admin via `supabase/bootstrap/first-super-admin.md` (needs the owner's e-mail + an authenticator app)
-- [ ] Manual test of sign-in, MFA and logout on a real iPhone and Android phone
+- [x] First super admin created 2026-12-07 (`info@perfectly-hair.de`)
+- [ ] **Hand over the Super Admin account securely:** the developer set the password and holds the TOTP factor today. At handover, in the client's presence: client sets a new password (Konto → Passwort ändern / reset link to info@perfectly-hair.de), client enrols the TOTP factor on their own phone (+ a second device), developer's factor is removed afterwards; optionally a second super admin for the salon manager. Procedure in docs/PRODUCTION_TEST_PLAN.md §13
+- [ ] Manual test of sign-in, MFA and logout on a real iPhone and Android phone (desktop browsers tested 2026-12-08: activation, password, MFA, second browser, session, logout, /admin blocked after logout)
 - [ ] Authentication test with an unmodified system clock (e.g. GitHub Actions or another machine). The dev PC's clock is VPN-controlled
 - [ ] Employee data (Step 5): enter real employees only after go-live approval. Per person:
   - employment type, contract hours and annual entitlement per year (from the employment contract);
