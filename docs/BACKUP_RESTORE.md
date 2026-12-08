@@ -187,3 +187,21 @@ port 5432), `SUPABASE_PRODUCTION_PROJECT_REF`. Every command: `PH_CONFIRM_TARGET
 | pg_cron job, buckets, policies | created by the migrations | `db push` recreates them |
 | Supabase platform objects (extensions, event triggers, roles) | managed by Supabase | reported as information by `verify` |
 | Possible `session_replication_role` / `truncate` restrictions on a new platform version | used by `wipe`/`import` to bypass append-only triggers during restore | Part A shows it; fallback documented after the rehearsal |
+
+## 9. Local encrypted backup + local restore test (owner request 2026-12-08)
+
+No second Supabase project is needed for the routine check:
+1. **Backup** (read-only on production, password asked twice, nothing unencrypted on disk):
+   `$env:PH_CONFIRM_TARGET="<project id>"; node --env-file=.env.local supabase/scripts/backup-export.mjs`
+   → `%USERPROFILE%\PerfectlyHair-Backups\ph-backup-<time>-production\` (copy the whole folder to the
+   USB drive + a second place; the password stays in the password manager).
+2. **Local restore test** (production untouched): `node supabase/scripts/restore-verify-local.mjs "<backup folder>"`
+   starts a throw-away PostgreSQL 17 on `localhost:54329` (EDB binaries, `share/` completed from the
+   same verified ZIP), recreates the Supabase platform roles/schemas
+   (`supabase/scripts/sql/supabase-platform-auth-storage.sql`, structure only), restores schema +
+   data + Auth, compares every table's row count with the manifest, checks super admin, MFA factor
+   rows, RLS and audit immutability, then stops the server and deletes the decrypted copy.
+   Verified 2026-12-08 with a throw-away backup: **11/11 passed** (86 tables, 6603 rows, 338 s).
+3. Not testable locally (needs a Supabase project): sign-in through the Auth API with the restored
+   password hash/TOTP, Storage API, pg_cron. A full restore into a new Supabase project uses
+   `restore-verify.mjs` (§8.4) only if the owner ever approves a temporary project.
