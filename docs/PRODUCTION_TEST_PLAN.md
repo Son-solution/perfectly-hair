@@ -110,3 +110,38 @@ Supabase Free has no downloadable backups and no point-in-time recovery. Free op
 | 2 | Monthly **encrypted full backup** with the existing `supabase/scripts/backup-export.mjs` (schema, data incl. Auth, Storage files; AES-256, password known only to the client) | developer as hosting provider; the encrypted folder is moved to the client's storage (USB in the salon + client cloud) and deleted from the developer PC right after | full technical restore |
 | 3 | Restore test once (and after major changes) into a **temporary free project** (allowed: 2 active free projects), deleted the same day | developer, with the client's approval | proves Level 2 works |
 Decision needed: Level 1 only, or Levels 1–3 (recommended). Nothing is set up without approval.
+
+## 17. Results of the automated production UI test (2026-12-07/08)
+
+Executed by Claude with Playwright (installed Chrome, real sign-in incl. MFA done by the developer,
+no bypass of authentication, RLS or production guards). Every save was verified read-only in the
+database; public reflection was checked with a separate visitor browser.
+
+| Section | Result | Notes |
+| --- | --- | --- |
+| 1 Pages (desktop + mobile) | ✅ 56/56 | 14 dashboard + 14 public pages, no console/network errors, no horizontal overflow |
+| 2 Einstellungen | ✅ | save/revert; walk-in text visible on the website on the **first** request (cache-invalidation gate passed); exception + holiday added/removed |
+| 3 Leistungen & Preise | ✅ | TEST service: publish → `/preise` first request; price change kept in history; unpublish → gone; archived |
+| 4 Website-CMS | ✅ | draft → admin preview → not public → discard; visitors get the 404 page on `/vorschau`; media upload (WebP) + delete. Publication not exercised on a real page on purpose (first publish pins a page to the CMS) — happens with the legal texts |
+| 5 Mitarbeiter, Einladung, Rechte | ✅ | TEST employee + one invitation (developer address); staff sign-in; staff blocked from `/admin`, customer list, admin APIs (403); service qualification required for confirmation |
+| 6 Dienstplan & Abwesenheit | ✅ | schedule with planned break; exception; leave needs an entitlement (correctly refused before), request → admin approval → visible to staff |
+| 7 Zeiterfassung | ✅ | clock in / break / end (server time); future corrections refused; correction for yesterday → admin approval, original kept |
+| 8 Lohnvorbereitung | ✅ (partial by design) | rules enforced: account must be closed after month end, compensation versions only forward, no submission without compensation, dual approval; exports XLSX/PDF; staff sees nothing unreleased, export 403. Full approval chain needs a second admin and a closed month with compensation |
+| 9 Kunden & Termine | ✅ | request with new customer → confirm with assignment; double booking refused; move into planned break refused; reschedule, note, cancel/reject with reason; customer edit, note, history |
+| 10 Bewerbungen | ✅ | vacancy draft (not public) → published (on `/karriere` first request) → closed (gone) → archived. Submissions wait for the legal step |
+| 11 Nachrichten & Ankündigungen | ✅ | admin ↔ staff message + reply; announcement draft → publish → visible to staff |
+| 12 Dokumente & Berichte | ✅ | shared PDF downloadable by staff (signed URL), internal one 403; report exports deliver files; staff 403 |
+| 15 Clean-up | ✅ | staff logged out, account locked (ban) and employment ended; TEST customers merged + anonymised; documents deleted (storage empty); announcement, vacancy, service archived; settings reverted. Audit log unchanged |
+
+Defects found and fixed during the test:
+1. **Timestamps without time zone** (React hydration error #418 around midnight; server HTML showed the previous day) → all instant-based dates formatted in `Europe/Berlin` (`71184e5`).
+2. **`/vorschau` not excluded in robots.txt** → added (`a565442`).
+Earlier the same day: dashboard preview gate caused a 404 after sign-in (`88205d1`).
+
+Remaining TEST traces (intended, clearly marked): archived TEST service, vacancy and announcement;
+terminated + locked TEST employee with her schedule, leave, attendance, compensation and a November
+draft payroll record; two anonymised customer rows with one cancelled and one rejected appointment;
+the TEST conversation; audit entries. Not deletable by design (retention/audit).
+
+Still to test by hand: real iPhone/Android devices (layout was checked with a mobile viewport), the
+public forms after the legal configuration, payroll final approval with a second admin.
