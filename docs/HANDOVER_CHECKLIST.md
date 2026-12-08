@@ -90,7 +90,7 @@ Update it whenever an item is completed or a new gap appears. Last update: 2026-
 - [x] Notification centre with real data (Step 10; 60-s polling, Realtime is an owner/security decision)
 - [x] Attendance with server time, no offline clocking; corrections with originals kept; monthly accounts; audit (Step 8)
 - [x] Walk-in rule (Herren Friday/Saturday) also enforced on the server (Steps 2 + 6, database)
-- [ ] Remove the dashboard preview gate once auth protects the routes
+- [x] Dashboard preview gate replaced by real authentication in production (2026-12-08, `88205d1`: it had caused a 404 on /admin after the first sign-in; all earlier test builds used DASHBOARD_PREVIEW=local)
 
 ## D. Before go-live
 - [ ] Merge `client-demo` fixes into `main`, especially `turbopackFileSystemCacheForBuild: false` in `next.config.ts`. Without it Vercel served stale CSS and the dashboards looked white
